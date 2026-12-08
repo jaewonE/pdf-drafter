@@ -7,7 +7,7 @@
 //
 // Subcommands:
 //   render  --html F --out PDF --width W --height H [--root DIR] [--check JS]
-//           [--png PNG] [--timeout S] [--opts JSON]
+//           [--png PNG] [--png2x PNG] [--timeout S] [--opts JSON]
 //   inspect PDF
 //   raster  PDF --out PNG --width W [--page N]
 //   merge   --out PDF a.pdf b.pdf ...
@@ -279,6 +279,7 @@ final class Renderer: NSObject, WKNavigationDelegate {
     let rootURL: URL
     let outURL: URL
     let pngURL: URL?
+    let png2xURL: URL?
     let width: CGFloat
     let height: CGFloat
     let checkSource: String?
@@ -288,8 +289,8 @@ final class Renderer: NSObject, WKNavigationDelegate {
     let started = Date()
     var finished = false
 
-    init(html: URL, root: URL, out: URL, png: URL?, width: CGFloat, height: CGFloat, check: String?, opts: String) {
-        htmlURL = html; rootURL = root; outURL = out; pngURL = png
+    init(html: URL, root: URL, out: URL, png: URL?, png2x: URL? = nil, width: CGFloat, height: CGFloat, check: String?, opts: String) {
+        htmlURL = html; rootURL = root; outURL = out; pngURL = png; png2xURL = png2x
         self.width = width; self.height = height; checkSource = check; optsJSON = opts
     }
 
@@ -415,6 +416,9 @@ final class Renderer: NSObject, WKNavigationDelegate {
                 if let png = self.pngURL {
                     out["png"] = rasterPDF(self.outURL, png, width: Int(self.width))
                 }
+                if let png2x = self.png2xURL {
+                    out["png2x"] = rasterPDF(self.outURL, png2x, width: Int(self.width) * 2)
+                }
                 out["elapsed_s"] = Date().timeIntervalSince(self.started)
                 emit(out, code: 0)
             }
@@ -435,12 +439,13 @@ func cmdRender(_ a: Args) -> Never {
         check = s
     }
     let png = a.options["png"].map { URL(fileURLWithPath: $0).standardizedFileURL }
+    let png2x = a.options["png2x"].map { URL(fileURLWithPath: $0).standardizedFileURL }
     let timeout = a.num("timeout", 30)
     let opts = a.options["opts"] ?? "{}"
 
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
-    let r = Renderer(html: html, root: root, out: out, png: png, width: CGFloat(w), height: CGFloat(h),
+    let r = Renderer(html: html, root: root, out: out, png: png, png2x: png2x, width: CGFloat(w), height: CGFloat(h),
                      check: check, opts: opts)
     DispatchQueue.main.async { r.start() }
     DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {

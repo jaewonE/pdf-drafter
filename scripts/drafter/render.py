@@ -127,14 +127,20 @@ def run_helper(args: List[str], timeout: float = 120) -> dict:
 
 
 def render(html: Path, out_pdf: Path, out_png: Optional[Path], width: int, height: int, root: Path,
-           check_js: Optional[Path], opts: dict, timeout: int = 30) -> dict:
+           check_js: Optional[Path], opts: dict, timeout: int = 30, out_png2x: Optional[Path] = None) -> dict:
     args = ["render", "--html", str(html), "--out", str(out_pdf), "--width", str(width), "--height", str(height),
             "--root", str(root), "--timeout", str(timeout), "--opts", json.dumps(opts)]
     if out_png is not None:
         args += ["--png", str(out_png)]
+    if out_png2x is not None:
+        args += ["--png2x", str(out_png2x)]
     if check_js is not None:
         args += ["--check", str(check_js)]
     return run_helper(args, timeout=timeout + 30)
+
+
+def raster(pdf: Path, out_png: Path, width: int) -> dict:
+    return run_helper(["raster", str(pdf), "--out", str(out_png), "--width", str(width)])
 
 
 def inspect(pdf: Path) -> dict:

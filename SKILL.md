@@ -1,6 +1,6 @@
 ---
 name: pdf-drafter
-description: Draft fixed-size pages (slides, portfolio sheets, posters, A4 documents) as HTML one page at a time, run rounds of several competing drafts per page, compare them in a local gallery, record the user's picks and feedback, and assemble the selected drafts into a PDF. Use when the user wants to build a deck, portfolio, or other paged PDF through iterative drafts ("make 3 drafts of page 2", "next round with my feedback", "select r03-a", "build the PDF", "open the gallery"), or mentions pdf-drafter, a drafter.json workspace, or attempt IDs like r02-b. macOS only.
+description: Draft fixed-size pages (slides, portfolio sheets, posters, A4 documents) as HTML one page at a time, run rounds of several competing drafts per page, compare them in a local gallery, record the user's picks and feedback, and assemble the selected drafts into a PDF. Use when the user wants to build a deck, portfolio, or other paged PDF through iterative drafts ("make 3 drafts of page 2", "next round with my feedback", "select r03-a", "build the PDF", "open the gallery", "갤러리 열어줘" / "갤러리 열어 줘"), or mentions pdf-drafter, a drafter.json workspace, or attempt IDs like r02-b. macOS only.
 ---
 
 # pdf-drafter
@@ -25,7 +25,11 @@ Always call through `python3` (never rely on execute bits). Commands find the wo
 3. **The user does visual review.** Do not open rendered PNG/PDF images unless `drafter.json` has `"visual_review": "agent"`. Pass automatic checks (`build` exit 0) and let the user look in the gallery.
 4. **Do not guess facts.** Ask the user about real values, implementation status, names, privacy. Quote the user's own words verbatim in the brief.
 5. **Delegation follows the host.** How to launch subagents and which models to use is decided by the user or the host instructions (AGENTS.md, CLAUDE.md, …), not by this skill.
-6. **Selection lives in `state.json`.** Use `select`, `feedback`, `unselect`; never hand-edit `state.json`.
+6. **Two setup questions, in this order, right after `init`** (skip any the user already answered; save each answer; tell the user that **unless they ask otherwise, these settings apply to all later work**):
+   1. **Gallery mode.** Recommend *live* (a local server; Select, Feedback and Export save directly from the page). *File* mode opens `_gallery/index.html` directly and is **read-only**: those buttons only copy a sentence to paste to the agent. Save with `drafter.json` → `"gallery_mode": "live" | "file"`.
+   2. **Round setup.** How many drafts per round and which agent/model produces each slot; propose a setup from the agents available to you. Save with `defaults --slots N --producer a="…" …`.
+   If a round is requested while `round_defaults` is still missing, ask question 2 then. A different instruction later changes only that round, unless the user says to keep it (then update `defaults` or `gallery_mode`).
+7. **Selection lives in `state.json`.** Use `select`, `feedback`, `unselect`; never hand-edit `state.json`.
 
 ## Commands at a glance
 
@@ -34,16 +38,19 @@ Always call through `python3` (never rely on execute bits). Commands find the wo
 | Check requirements | `doctor` |
 | New workspace here | `init --size 16:9 --title "…" [--lang en\|ko]` |
 | Add / list pages | `page add s02 "Problem"` · `page list` |
-| Start a round | `round new s02 --slots 3 [--parent r01-b] [--ref r01-c]` |
+| Round setup (count, producers) | `defaults` · `defaults --slots 3 --producer a="…" --producer b="…"` |
+| Start a round | `round new s02 [--slots 3] [--producer b="…"] [--parent r01-b] [--ref r01-c]` |
 | Variant of one draft | `round new s02 --variant full --from r02-a` |
 | Slot instructions | `prompt s02 r02-b` |
 | Build and check | `build pages/s02/attempts/r02-b` · `build --page s02` · `build --selected` |
 | Overview | `status [s02]` |
 | Select / feedback | `select s02 r02-b --note "…"` · `feedback add s02 r02-a "…"` · `feedback list --open` |
 | In-place edit (user asked explicitly) | `inplace s02 r02-b --reason "<user's words>"` · `history s02 r02-b [--restore <time>]` |
-| Deck PDF | `deck build [main] [--compress] [--copy-to ~/Downloads]` |
-| Export | `export png --selected --out DIR` · `export html s02/r02-b --out DIR` |
-| Gallery | `gallery` (static file) · `serve --open` (live: buttons write selections and feedback) |
+| Deck PDF | `deck build [main] [--compress] [--copy-to ~/Downloads]` · `export pdf [--deck main] --out FILE.pdf` |
+| Export | `export zip [--deck main] --out FILE.zip` (selected, 2x PNG) · `export zip --all --out FILE.zip` · `export png --selected --out DIR` · `export html s02/r02-b --out DIR` |
+| Gallery | `serve --open` (live, default; run it in the background) · `gallery` (regenerate the static file) |
+
+**"Open the gallery" / "갤러리 열어줘"** always means: open the **live** gallery (`serve --open`, background), whatever `gallery_mode` says, and give the file path too. If no `drafter.json` is found from the current folder, ask which workspace to open. When you open the gallery on your own initiative (after setup or a round), follow `gallery_mode` (absent = live). *live:* `serve --open` in the background; it reuses a server already running for this workspace (`serve --status` shows the URL, `serve --stop` stops it), and several workspaces can run side by side on different ports. Also give the user the file path `<workspace>/_gallery/index.html`. *file:* `gallery --open`, and mention that live mode enables the buttons. In file mode the page shows a "File mode · read-only" badge; interactive buttons look disabled, explain themselves on hover and copy a sentence on click. PDFs can always be built from the CLI (`deck build`, `export pdf`) in either mode.
 
 When the user pastes a line starting with `pdf-drafter:` (copied from the read-only gallery), run the matching command; the second pasted line is the exact command.
 
@@ -51,12 +58,12 @@ Full options: [references/commands.md](references/commands.md). File formats: [r
 
 ## Workflow
 
-1. **Start:** `doctor` → `init` → write `shared/styles/tokens.css`, `base.css`, fonts in `shared/fonts/`, and format rules in `rules/` from the user's references → `page add` for each page → write each `BRIEF.md`.
+1. **Start:** `doctor` → `init` → write `shared/styles/tokens.css`, `base.css`, fonts in `shared/fonts/`, and format rules in `rules/` from the user's references → `page add` for each page → ask the two setup questions (gallery mode, then round setup) → write each `BRIEF.md` → open the gallery according to `gallery_mode`.
 2. **Round:** `round new` creates slot folders, `meta.json`, a self-contained `PROMPT.md` per slot, and a `## Round N` section in the brief (open gallery feedback is inserted verbatim). Fill in the round section, then hand each `PROMPT.md` to a producer.
-3. **Verify:** `status <page>`; every attempt must have `build` exit 0, `REPORT.md`, and meta `title`/`summary`. Rebuild the gallery (`gallery`) and report: gallery path, a table of attempts (ID, producer, one-line idea, check result), and that visual review is the user's.
+3. **Verify:** `status <page>`; every attempt must have `build` exit 0, `REPORT.md`, and meta `title`/`summary`. The gallery shows new builds on reload; report: gallery URL and file path, a table of attempts (ID, producer, one-line idea, check result), and that visual review is the user's.
 4. **Iterate:** the user picks a parent, leaves feedback in the gallery or in chat → next `round new --parent …`.
 5. **Select:** `select` (or the user clicks *Select* in `serve` mode).
-6. **Deliver:** `deck build`, optionally `--compress` and `--copy-to`.
+6. **Deliver:** `deck build` (optionally `--compress`, `--copy-to`) or `export pdf --out FILE`; the user can also use the gallery's Export button in live mode (it asks where to save).
 
 Read before the first round: [references/workflow.md](references/workflow.md) (detailed steps, questions to ask, reporting), [references/brief-format.md](references/brief-format.md), and give producers [references/page-rules.md](references/page-rules.md) (the generated `PROMPT.md` already links it).
 

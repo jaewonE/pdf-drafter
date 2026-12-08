@@ -40,8 +40,8 @@ def latest_attempt(ws: Workspace, page: str) -> Optional[str]:
     return best
 
 
-def deck_build(ws: Workspace, name: Optional[str], compress: bool, copy_to: Optional[Path],
-               allow_unselected: bool, quality: float = 0.7, dpi: int = 144, log=print) -> dict:
+def deck_plan(ws: Workspace, name: Optional[str], allow_unselected: bool = False):
+    """(deck name, [(page, attempt)], warnings). Raises exit 1 with data {missing} if pages lack a selection."""
     name = pick_deck(ws, name)
     deck = ws.decks[name]
     pages = list(deck.get("pages") or [])
@@ -73,6 +73,13 @@ def deck_build(ws: Workspace, name: Optional[str], compress: bool, copy_to: Opti
         else:
             msg = "pages without a selection: %s (select them, or pass --allow-unselected)" % ", ".join(missing)
         raise DrafterError(msg, 1, {"missing": missing})
+    return name, plan, warnings
+
+
+def deck_build(ws: Workspace, name: Optional[str], compress: bool, copy_to: Optional[Path],
+               allow_unselected: bool, quality: float = 0.7, dpi: int = 144, log=print) -> dict:
+    name, plan, warnings = deck_plan(ws, name, allow_unselected)
+    deck = ws.decks[name]
     rebuilt = []
     for p, a in plan:
         if is_stale(ws, p, a):

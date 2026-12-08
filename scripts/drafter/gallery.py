@@ -9,7 +9,7 @@ from typing import Dict, List, Optional
 from . import TOOL_VERSION
 from . import state as st_mod
 from .brief import round_first_request
-from .build import read_build
+from .build import HD_PNG, read_build
 from .ids import page_group, parse_attempt
 from .util import ASSETS, DRAFTER_PY, now_iso, rel_posix, write_text_atomic
 from .workspace import Workspace
@@ -45,6 +45,7 @@ def attempt_entry(ws: Workspace, st: dict, page: str, aid: str) -> dict:
         "files": {
             "html": _file(ws, adir / "index.html"),
             "image": _file(ws, adir / "out" / "page.png"),
+            "image_hd": _file(ws, adir / "out" / HD_PNG),
             "pdf": _file(ws, adir / "out" / "page.pdf"),
             "report": _file(ws, report),
         },
@@ -114,7 +115,7 @@ def build_data(ws: Workspace, mode: str = "static") -> dict:
         "tool_version": TOOL_VERSION,
         "generated": now_iso(),
         "workspace": {"title": ws.title, "root": str(ws.root), "size": {"width": ws.width, "height": ws.height},
-                      "lang": ws.lang, "groups": ws.groups},
+                      "lang": ws.lang, "groups": ws.groups, "gallery_mode": ws.gallery_mode},
         "skill": {"drafter_py": str(DRAFTER_PY)},
         "mode": mode,
         "decks": decks,

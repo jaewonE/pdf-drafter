@@ -34,7 +34,8 @@ class GalleryDataTest(WorkspaceCase):
         for k in ("tool_version", "generated", "workspace", "skill", "mode", "decks", "pages"):
             self.assertIn(k, data)
         self.assertEqual(data["mode"], "static")
-        self.assertEqual(set(data["workspace"]), {"title", "root", "size", "lang", "groups"})
+        self.assertEqual(set(data["workspace"]), {"title", "root", "size", "lang", "groups", "gallery_mode"})
+        self.assertEqual(data["workspace"]["gallery_mode"], "live")  # missing in drafter.json -> live
         self.assertTrue(Path(data["skill"]["drafter_py"]).is_file())
         self.assertEqual(data["decks"][0]["name"], "main")
         self.assertIsNone(data["decks"][0]["latest"])
@@ -55,7 +56,7 @@ class GalleryDataTest(WorkspaceCase):
         for k in ("id", "round", "slot", "variant", "parent", "refs", "children", "title", "summary", "producer",
                   "created", "status", "build", "files", "report_text", "feedback"):
             self.assertIn(k, a)
-        self.assertEqual(set(a["files"]), {"html", "image", "pdf", "report"})
+        self.assertEqual(set(a["files"]), {"html", "image", "image_hd", "pdf", "report"})
         self.assertEqual(a["files"]["html"], "../pages/s01/attempts/r01-a/index.html")
         self.assertIsNone(a["files"]["image"])
         self.assertEqual(a["files"]["report"], "../pages/s01/attempts/r01-a/REPORT.md")
@@ -71,6 +72,18 @@ class GalleryDataTest(WorkspaceCase):
         r = self.cli("gallery")
         ids = [p["id"] for p in load_data_js(Path(r["data"]))["pages"]]
         self.assertEqual(ids, ["s01"])
+
+    def test_gallery_mode(self) -> None:
+        cfg = json.loads(self.read("drafter.json"))
+        cfg["gallery_mode"] = "file"
+        (self.ws / "drafter.json").write_text(json.dumps(cfg))
+        r = self.cli("gallery")
+        self.assertEqual(load_data_js(Path(r["data"]))["workspace"]["gallery_mode"], "file")
+        for bad in ("static", 1, None):  # only a missing key defaults to live
+            cfg["gallery_mode"] = bad
+            (self.ws / "drafter.json").write_text(json.dumps(cfg))
+            data = self.cli("status", expect=2)
+            self.assertIn("gallery_mode", data["error"])
 
     def test_dev_folder_not_copied(self) -> None:
         self.cli("gallery")
@@ -139,6 +152,17 @@ class ServeTest(WorkspaceCase):
         self.assertEqual(code, 403)
         self.assertFalse(json.loads(body)["ok"])
 
+    def test_ping_without_token(self) -> None:
+        code, body, _ = self.req("/api/ping", token="")
+        self.assertEqual(code, 200, body)
+        d = json.loads(body)
+        self.assertEqual(d, {"ok": True, "workspace_root": str(self.ws), "title": "Test", "version": d["version"]})
+        self.assertTrue(d["version"])
+        code, _, _ = self.req("/api/ping", token="", headers={"Host": "evil.example:80"})
+        self.assertEqual(code, 403)
+        code, _, _ = self.req("/.drafter/serve.json", token="")
+        self.assertEqual(code, 404)
+
     def test_write_api(self) -> None:
         code, body, _ = self.req("/api/select", {"page": "s01", "attempt": "r01-b", "note": "pick"})
         self.assertEqual(code, 200, body)
@@ -173,6 +197,39 @@ class ServeTest(WorkspaceCase):
         code, body, _ = self.req("/api/data", headers={"Host": "evil.example:80"})
         self.assertEqual(code, 403)
 
+    def test_export_api_without_dialog(self) -> None:
+        """No dialog is shown in tests: PDF_DRAFTER_SAVE_PATH="-" acts as Cancel."""
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"PDF_DRAFTER_SAVE_PATH": "-"}):
+            code, body, _ = self.req("/api/export", {"kind": "bogus"})
+            self.assertEqual(code, 400)
+            code, body, _ = self.req("/api/export", {"kind": "pdf"})  # nothing selected yet
+            self.assertEqual(code, 400)
+            res = json.loads(body)
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["missing"], ["s01"])
+            code, body, _ = self.req("/api/export", {"kind": "zip_selected"}, token="")
+            self.assertEqual(code, 403)
+            self.cli("select", "s01", "r01-a")
+            code, body, _ = self.req("/api/export", {"kind": "zip_selected"})
+            self.assertEqual(code, 200, body)
+            self.assertEqual(json.loads(body), {"ok": False, "cancelled": True})
+            # zip_all needs a built attempt; checked before any dialog
+            code, body, _ = self.req("/api/export", {"kind": "zip_all"})
+            self.assertEqual(code, 400)
+
+    def test_save_path_env(self) -> None:
+        import os
+        from unittest import mock
+        from drafter.savedialog import ask_save_path
+        with mock.patch.dict(os.environ, {"PDF_DRAFTER_SAVE_PATH": str(self.tmp)}):
+            self.assertEqual(ask_save_path("a.zip"), self.tmp / "a.zip")
+        with mock.patch.dict(os.environ, {"PDF_DRAFTER_SAVE_PATH": str(self.tmp / "out")}):
+            self.assertEqual(ask_save_path("a.zip"), self.tmp / "out.zip")
+        with mock.patch.dict(os.environ, {"PDF_DRAFTER_SAVE_PATH": "-"}):
+            self.assertIsNone(ask_save_path("a.pdf"))
+
     def test_disconnect_errors_are_quiet(self) -> None:
         import contextlib
         import io
@@ -205,6 +262,152 @@ class ServeTest(WorkspaceCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ServeProcessTest(WorkspaceCase):
+    """Real `serve` processes: serve.json, reuse, two workspaces, --status/--stop (DESIGN §12.7)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.procs = []
+        self.ws2 = self.tmp / "ws2"
+        self.ws2.mkdir()
+        from helpers import run
+        code, _, out = run(self.ws2, "init", "--title", "Second")
+        self.assertEqual(code, 0, out)
+
+    def tearDown(self) -> None:
+        for p in self.procs:
+            if p.poll() is None:
+                p.kill()
+            p.communicate(timeout=10)
+        super().tearDown()
+
+    def start(self, ws: Path, port: int):
+        import subprocess
+        import sys
+        import time
+        from helpers import DRAFTER_PY
+        p = subprocess.Popen([sys.executable, str(DRAFTER_PY), "serve", "--port", str(port)], cwd=str(ws),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.procs.append(p)
+        f = ws / ".drafter" / "serve.json"
+        for _ in range(200):
+            if f.is_file():
+                rec = json.loads(f.read_text())
+                if rec.get("pid") == p.pid:
+                    return p, rec
+            self.assertIsNone(p.poll(), "serve exited early")
+            time.sleep(0.05)
+        self.fail("serve.json not written")
+
+    @staticmethod
+    def free_port() -> int:
+        import socket
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            return s.getsockname()[1]
+
+    def test_two_workspaces_reuse_status_stop(self) -> None:
+        from helpers import run
+        port = self.free_port()
+        p1, rec1 = self.start(self.ws, port)
+        self.assertEqual(rec1["port"], port)
+        self.assertEqual(rec1["url"], "http://127.0.0.1:%d/" % port)
+        self.assertEqual(rec1["workspace_root"], str(self.ws))
+        self.assertEqual(len(rec1["token_sha256"]), 64)
+        for k in ("pid", "started"):
+            self.assertIn(k, rec1)
+        # a second workspace on the same first port gets another port
+        p2, rec2 = self.start(self.ws2, port)
+        self.assertNotEqual(rec2["port"], rec1["port"])
+        with urllib.request.urlopen(rec2["url"] + "api/ping", timeout=5) as r:
+            self.assertEqual(json.loads(r.read())["workspace_root"], str(self.ws2))
+        # the same workspace again: reuse, exit 0 quickly, no new server
+        code, data, out = run(self.ws, "serve", "--port", str(self.free_port()), timeout=20)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(data["reused"], True)
+        self.assertEqual(data["url"], rec1["url"])
+        self.assertEqual(data["pid"], p1.pid)
+        code, _, out = run(self.ws, "serve", as_json=False, timeout=20)
+        self.assertEqual(code, 0, out)
+        self.assertIn(rec1["url"], out)
+        self.assertEqual(json.loads((self.ws / ".drafter" / "serve.json").read_text())["pid"], p1.pid)
+        # status (also from a subfolder)
+        code, data, out = run(self.ws / "pages", "serve", "--status")
+        self.assertEqual(code, 0, out)
+        self.assertEqual((data["running"], data["url"], data["pid"]), (True, rec1["url"], p1.pid))
+        code, _, out = run(self.ws, "serve", "--status", as_json=False)
+        self.assertEqual(out.strip(), rec1["url"])
+        code, _, out = run(self.ws, "serve", "--status", "--stop")
+        self.assertEqual(code, 2, out)
+        # stop ws: process exits cleanly, serve.json removed, ws2 untouched
+        code, data, out = run(self.ws, "serve", "--stop", timeout=30)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(data["stopped"])
+        p1.communicate(timeout=10)
+        self.assertEqual(p1.returncode, 0)
+        self.assertFalse((self.ws / ".drafter" / "serve.json").exists())
+        code, data, out = run(self.ws, "serve", "--status")
+        self.assertEqual(code, 1, out)
+        self.assertFalse(data["running"])
+        code, data, out = run(self.ws, "serve", "--stop")
+        self.assertEqual(code, 1, out)
+        self.assertIsNone(p2.poll())
+        code, data, _ = run(self.ws2, "serve", "--status")
+        self.assertEqual((code, data["url"]), (0, rec2["url"]))
+        code, _, out = run(self.ws2, "serve", "--stop", timeout=30)
+        self.assertEqual(code, 0, out)
+        p2.communicate(timeout=10)
+        self.assertFalse((self.ws2 / ".drafter" / "serve.json").exists())
+
+    def test_concurrent_start_same_workspace(self) -> None:
+        """Two `serve` started at once: one serves, the other reuses it and exits 0."""
+        import subprocess
+        import sys
+        import time
+        from helpers import DRAFTER_PY, run
+        port = self.free_port()
+        ps = [subprocess.Popen([sys.executable, str(DRAFTER_PY), "serve", "--port", str(port), "--json"],
+                               cwd=str(self.ws), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+              for _ in range(2)]
+        self.procs.extend(ps)
+        deadline = time.monotonic() + 30
+        while all(p.poll() is None for p in ps) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        done = [p for p in ps if p.poll() is not None]
+        self.assertEqual(len(done), 1, "exactly one serve should have exited (reused)")
+        out, _ = done[0].communicate(timeout=5)
+        self.assertEqual(done[0].returncode, 0)
+        self.assertTrue(json.loads(out)["reused"])
+        live = [p for p in ps if p is not done[0]][0]
+        code, data, out = run(self.ws, "serve", "--status")
+        self.assertEqual((code, data["pid"]), (0, live.pid), out)
+        code, _, out = run(self.ws, "serve", "--stop", timeout=30)
+        self.assertEqual(code, 0, out)
+
+    def test_stale_serve_file(self) -> None:
+        """A dead pid, or a live process that is not this workspace's server, is not reused."""
+        import os
+        from helpers import run
+        d = self.ws / ".drafter"
+        d.mkdir()
+        f = d / "serve.json"
+        port = self.free_port()
+        f.write_text(json.dumps({"pid": 999999, "port": port, "url": "http://127.0.0.1:%d/" % port}))
+        code, data, _ = run(self.ws, "serve", "--status")
+        self.assertEqual(code, 1)
+        self.assertFalse(f.exists())  # stale record cleaned up
+        # ws2's live server recorded in ws's serve.json: pid alive, but ping names another root
+        p2, rec2 = self.start(self.ws2, self.free_port())
+        f.write_text(json.dumps(rec2))
+        code, _, _ = run(self.ws, "serve", "--stop")
+        self.assertEqual(code, 1)
+        self.assertIsNone(p2.poll())  # not killed
+        # our own pid (alive, nothing listening on the port): not reused either
+        f.write_text(json.dumps({"pid": os.getpid(), "port": self.free_port(), "url": "x"}))
+        code, _, _ = run(self.ws, "serve", "--status")
+        self.assertEqual(code, 1)
 
 
 class ServeInterruptTest(WorkspaceCase):

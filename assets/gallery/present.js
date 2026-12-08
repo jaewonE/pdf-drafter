@@ -1,10 +1,10 @@
 /* pdf-drafter gallery — presentation mode.
-   Shows the selected IMAGE of each page of the chosen deck full screen.
+   Shows the selected IMAGE (image_hd, else image) of each page of the chosen deck full screen.
    Next: Enter · Space · → · ↓ · PageDown · click right / Previous: ← · ↑ · PageUp · Backspace · click left
    First/last: Home/End / Exit: Esc */
 (function () {
   "use strict";
-  var DECK_KEY = "pdfDrafter.deck";
+  var DECK_KEY = "deck"; // PDG.load/store add the per-workspace prefix pdfDrafter.<hash>.
   var ALL = "__all__";
   var list = [], idx = 0, root, img, msg, count;
 
@@ -17,7 +17,8 @@
     var p = G().findPage(pageId);
     if (!p || !p.selected) return { missing: t("present.missing", { page: pageId }) };
     var a = G().findAttempt(p, p.selected);
-    var src = a && a.files && a.files.image;
+    // 2x PNG (files.image_hd) when built, else the 1x one (DESIGN §12.5)
+    var src = a && G().hdImage(a);
     if (!src) return { missing: t("present.noImage", { page: pageId, id: p.selected }) };
     return { page: pageId, id: a.id, src: G().bust(src) };
   }

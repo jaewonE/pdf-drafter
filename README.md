@@ -35,6 +35,64 @@ ln -s ~/.agents/skills/pdf-drafter ~/.gemini/config/skills/pdf-drafter     # Ant
 # Codex reads ~/.agents/skills directly
 ```
 
+## Setup example
+
+A complete first run, from a fresh Mac to the first drafts.
+
+**1. Check the Command Line Tools** (they provide `python3` and `swiftc`):
+
+```bash
+xcode-select -p || xcode-select --install
+```
+
+**2. Install the skill** for every agent you use:
+
+```bash
+npx skills add jaewonE/pdf-drafter -g -a claude-code codex antigravity -y
+```
+
+**3. Verify.** The first run compiles the WebKit renderer (about 10 seconds):
+
+```bash
+python3 ~/.agents/skills/pdf-drafter/scripts/drafter.py doctor
+```
+```
+ok   macOS 11+                          macOS 26.6
+ok   python3 >= 3.9                     3.9.6
+ok   swiftc                             …/swiftc
+ok   drafter-render helper              ~/Library/Caches/pdf-drafter/<hash>/drafter-render
+all requirements met
+```
+
+**4. Start a project.** Open your agent in an empty folder and describe the document:
+
+```bash
+mkdir ~/work/pitch-deck && cd ~/work/pitch-deck
+claude        # or: codex, agy
+```
+
+> Use pdf-drafter to make a 16:9 pitch deck in English: s01 cover, s02 problem, s03 solution. Brand color #2F5BEA, font Pretendard (the files are in ~/Fonts).
+
+The agent asks for anything it cannot infer, then sets up the workspace:
+
+```
+pitch-deck/
+├── drafter.json        size 1920×1080, deck "main" = s01, s02, s03
+├── state.json
+├── shared/styles/      tokens.css (your colors and fonts), base.css
+├── shared/fonts/       copied font files
+├── rules/              format rules the drafts must follow
+└── pages/s01 … s03/    BRIEF.md, refs/, attempts/
+```
+
+**5. First round and review:**
+
+> Make 3 drafts of s02.
+
+> Open the gallery.
+
+The agent fills each slot, checks that every build passes, and opens the gallery. Pick a draft with *Select* or leave a note with *Feedback*, then ask for the next round or the PDF.
+
 ## Use
 
 Talk to your agent in the project folder:
@@ -63,13 +121,17 @@ python3 ~/.agents/skills/pdf-drafter/scripts/drafter.py status
 
 ## Gallery
 
-`_gallery/index.html` opens straight from disk and is read-only. Its *Select* and *Feedback* buttons copy a line for you to paste to your agent. `serve --open` starts a local server at 127.0.0.1, where the same buttons write directly to `state.json`.
+During setup the agent asks which gallery mode you want (live is recommended) and how many drafts each round should have, made by which agents. Saying "open the gallery" always opens the **live gallery** in your default browser (`serve --open`, a local server on 127.0.0.1); the agent also gives you the file `_gallery/index.html`. Several projects can have live galleries open at once.
 
-The gallery also has:
-- HTML / image / report views for each draft
-- parent and child navigation between drafts
-- a presentation mode
-- an English or Korean interface
+- **Live** (the URL): *Select* and *Feedback* save immediately. **Export ▾** saves a PDF of the deck, a Zip of the selected images, or a Zip of every version's images; a macOS save dialog asks where each time.
+- **File** (`_gallery/index.html`): read-only, shown by a "File mode · read-only" badge next to the title. Select, Feedback and Export look disabled; hover them for an explanation, click them to copy a sentence to paste to your agent. The PDF can always be built by the agent or with `drafter.py export pdf` / `deck build`, with or without the gallery.
+
+Layout: group tabs on top, with **Present** and **Export** at the right end. The page list is in the left sidebar, and the settings (sort, thumbnail size, language, mode) are fixed at the bottom of the sidebar. Each draft has HTML, image (2x) and report views.
+
+Viewer keys:
+- ← / →: previous or next draft
+- ↑ / ↓: the round above or below, always opening its first draft
+- Esc: close
 
 ## Workspace layout
 

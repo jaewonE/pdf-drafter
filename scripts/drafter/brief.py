@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from .util import ASSETS, write_text_atomic
 
@@ -87,12 +87,18 @@ def feedback_lines(items: List[dict]) -> List[str]:
     return out
 
 
-def slot_rows(attempts: List[str], producer: str = "") -> List[str]:
-    return ["| %s | %s | |" % (a, producer) for a in attempts]
+def _cell(text: Optional[str]) -> str:
+    return (text or "").replace("|", "\\|").replace("\n", " ").strip()
+
+
+def slot_rows(attempts: List[str], producers: Optional[Dict[str, Optional[str]]] = None) -> List[str]:
+    """Table rows; producers maps attempt ID -> assigned producer (DESIGN §12.6)."""
+    producers = producers or {}
+    return ["| %s | %s | |" % (a, _cell(producers.get(a))) for a in attempts]
 
 
 def add_round(path: Path, round_no: int, attempts: List[str], parent: Optional[str], refs: List[str],
-              feedback: List[dict]) -> str:
+              feedback: List[dict], producers: Optional[Dict[str, Optional[str]]] = None) -> str:
     """Make sure BRIEF.md has a `## Round N` section with the slot rows and open feedback.
 
     - No section yet: append the round template.
@@ -109,7 +115,7 @@ def add_round(path: Path, round_no: int, attempts: List[str], parent: Optional[s
             "round": round_no,
             "parent": "`%s`" % parent if parent else "none",
             "refs": ", ".join("`%s`" % r for r in refs) if refs else "none",
-            "slot_rows": "\n".join(slot_rows(attempts)),
+            "slot_rows": "\n".join(slot_rows(attempts, producers)),
             "feedback": "\n".join(fb).rstrip() if fb else "",
         })
         new = text.rstrip("\n") + "\n\n" + block.strip("\n") + "\n"
@@ -119,7 +125,7 @@ def add_round(path: Path, round_no: int, attempts: List[str], parent: Optional[s
     start, end = span
     # 1) slots
     sub = _sub_span(lines, start, end, "### Slots")
-    rows = slot_rows(attempts)
+    rows = slot_rows(attempts, producers)
     if sub is None:
         block = ["", "### Slots", "", "| Slot | Producer | Slot-specific direction |", "|---|---|---|"] + rows
         lines[end:end] = block

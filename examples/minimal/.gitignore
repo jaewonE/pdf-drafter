@@ -4,3 +4,4 @@ _gallery/
 state.lock
 decks/
 pages/*/attempts/.round.lock
+.drafter/

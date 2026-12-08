@@ -3,3 +3,5 @@ pages/*/attempts/*/out/
 _gallery/
 state.lock
 pages/*/attempts/.round.lock
+# machine-local runtime files (serve.json of a running `serve`)
+.drafter/

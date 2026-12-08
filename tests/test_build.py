@@ -235,6 +235,92 @@ class BuildTest(WorkspaceCase):
         self.assertIn('"latest": "../decks/main/deck.pdf"', js)
         self.assertIn('"image": "../pages/s01/attempts/r01-a/out/page.png"', js)
 
+    def test_hd_png_zip_pdf_export_and_api(self) -> None:
+        import os
+        import struct
+        import threading
+        import urllib.request
+        import zipfile
+        from unittest import mock
+
+        def png_size(p: Path):
+            return struct.unpack(">II", p.read_bytes()[16:24])
+
+        self.cli("page", "add", "s02", "Two")
+        self.cli("round", "new", "s02", "--slots", "1")
+        self.write_attempt("s01", "r01-a", GOOD_HTML)
+        self.write_attempt("s01", "r01-b", GOOD_HTML.replace("Hello", "Bee"))
+        self.write_attempt("s01", "r01-c", GOOD_HTML, ".page{width:4000px}")  # overflow -> failed
+        self.write_attempt("s02", "r01-a", GOOD_HTML.replace("Hello", "Second"))
+        r = self.build("r01-a", 0)
+        out = self.attempt("s01", "r01-a") / "out"
+        w, h = png_size(out / "page.png")
+        self.assertEqual(png_size(out / "page@2x.png"), (2 * w, 2 * h))
+        self.assertEqual(r["png_hd"], {"path": "out/page@2x.png", "width": 2 * w, "height": 2 * h})
+        self.build("r01-b", 0)
+        self.build("r01-c", 1)
+        # gallery contract: files.image_hd
+        js = (self.ws / "_gallery" / "data.js").read_text()
+        self.assertIn('"image_hd": "../pages/s01/attempts/r01-a/out/page@2x.png"', js)
+
+        # export pdf: missing selection -> exit 1 with the missing pages
+        r = self.cli("export", "pdf", "--out", str(self.tmp / "deck.pdf"), expect=1)
+        self.assertEqual(r["missing"], ["s01", "s02"])
+        self.cli("select", "s01", "r01-b")
+        self.cli("select", "s02", "r01-a")  # not built yet
+        r = self.cli("export", "pdf", "--out", str(self.tmp / "mydeck"))
+        self.assertEqual(r["path"], str(self.tmp / "mydeck.pdf"))
+        self.assertTrue((self.tmp / "mydeck.pdf").read_bytes().startswith(b"%PDF"))
+        self.assertEqual(len(r["pages"]), 2)
+
+        # export zip (selected): deck order, numbered, 2x
+        r = self.cli("export", "zip", "--out", str(self.tmp / "sel.zip"))
+        with zipfile.ZipFile(str(self.tmp / "sel.zip")) as z:
+            self.assertEqual(z.namelist(), ["01_s01-r01-b.png", "02_s02-r01-a.png"])
+            self.assertEqual(struct.unpack(">II", z.read("01_s01-r01-b.png")[16:24]), (2 * w, 2 * h))
+        # export zip --all: failed attempts left out; an older build without @2x is rasterized on demand
+        (self.attempt("s01", "r01-a") / "out" / "page@2x.png").unlink()
+        r = self.cli("export", "zip", "--all", "--out", str(self.tmp / "all.zip"))
+        with zipfile.ZipFile(str(self.tmp / "all.zip")) as z:
+            self.assertEqual(sorted(z.namelist()), ["s01/r01-a.png", "s01/r01-b.png", "s02/r01-a.png"])
+        self.assertTrue((self.attempt("s01", "r01-a") / "out" / "page@2x.png").is_file())
+        self.cli("export", "zip", "--all", "--deck", "main", "--out", str(self.tmp / "x.zip"), expect=2)
+        self.cli("export", "pdf", "--all", "--out", str(self.tmp / "x.pdf"), expect=2)
+        # export png now writes the 2x image
+        exp = self.cli("export", "png", "s01/r01-a", "--out", str(self.tmp / "png"))
+        self.assertEqual(png_size(Path(exp["files"][0])), (2 * w, 2 * h))
+
+        # serve /api/export with the save path injected (no dialog)
+        from drafter.serve import make_server
+        from drafter.workspace import Workspace
+        srv = make_server(Workspace.load(self.ws), 0, token="t")
+        th = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        th.start()
+        try:
+            def post(body):
+                req = urllib.request.Request("http://127.0.0.1:%d/api/export" % srv.port,
+                                             data=json.dumps(body).encode(), method="POST",
+                                             headers={"X-Drafter-Token": "t", "Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=120) as resp:
+                    return json.loads(resp.read())
+            dest = self.tmp / "api"
+            dest.mkdir()
+            with mock.patch.dict(os.environ, {"PDF_DRAFTER_SAVE_PATH": str(dest)}):
+                res = post({"kind": "pdf", "deck": "main"})
+                self.assertTrue(res["ok"], res)
+                self.assertEqual(res["path"], str(dest / "deck.pdf"))
+                res = post({"kind": "zip_selected"})
+                self.assertTrue(res["ok"], res)
+                self.assertEqual(Path(res["path"]).name, "Test_images.zip")
+                res = post({"kind": "zip_all"})
+                self.assertTrue(res["ok"], res)
+                self.assertEqual(Path(res["path"]).name, "Test_all-versions.zip")
+            with mock.patch.dict(os.environ, {"PDF_DRAFTER_SAVE_PATH": "-"}):
+                self.assertEqual(post({"kind": "zip_all"}), {"ok": False, "cancelled": True})
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

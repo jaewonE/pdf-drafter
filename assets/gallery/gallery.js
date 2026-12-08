@@ -9,12 +9,14 @@
   var VIEWS = ["html", "image", "report"];
   var SIZES = ["50", "100", "150", "200"];
   var SORTS = ["desc", "asc"];
-  var KEY = { size: "pdfDrafter.thumbSize", sort: "pdfDrafter.roundOrder", lang: "pdfDrafter.lang" };
+  // short names; stored as pdfDrafter.<workspace root hash>.<name> (DESIGN §12.7)
+  var KEY = { size: "thumbSize", sort: "roundOrder", lang: "lang" };
   var OPEN_DEFAULT = 2; // rounds expanded by default (highest numbers)
 
   var D = null;          // data object
   var sample = false;    // true when showing dev/sample-data.js
   var token = "";
+  var stale = false;     // live: /api/ping reports another workspace root → actions blocked
   var lang = "en";
   var state = {
     group: null, pageId: null, sort: "desc", openRounds: null,
@@ -40,8 +42,25 @@
     });
     return el;
   }
-  function store(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* blocked: ignore */ } }
-  function load(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  // localStorage is per workspace: file and live mode of one workspace share values, other workspaces do not.
+  function hash32(str) { // FNV-1a, 8 hex digits
+    var x = 0x811c9dc5;
+    for (var i = 0; i < str.length; i++) { x ^= str.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; }
+    return ("0000000" + x.toString(16)).slice(-8);
+  }
+  function normRoot(r) { return r ? String(r).replace(/\/+$/, "") : ""; }
+  function nsKey(name) { return "pdfDrafter." + hash32(normRoot(ws().root)) + "." + name; }
+  function store(name, v) { try { localStorage.setItem(nsKey(name), v); } catch (e) { /* blocked: ignore */ } }
+  function load(name) {
+    try {
+      var k = nsKey(name), v = localStorage.getItem(k);
+      if (v == null) { // one-time copy of the pre-d1.2 global key (pdfDrafter.<name>)
+        v = localStorage.getItem("pdfDrafter." + name);
+        if (v != null) localStorage.setItem(k, v);
+      }
+      return v;
+    } catch (e) { return null; }
+  }
   function pad2(n) { return String(n).padStart(2, "0"); }
   function fmtTime(s) { return s ? String(s).replace("T", " ").slice(0, 16) : ""; }
   function fmtSize(n) {
@@ -126,8 +145,11 @@
   function failed(a) { return a.status === "failed" || (a.build && a.build.ok === false); }
   function openFb(a) { return (a.feedback || []).filter(function (f) { return f.status === "open"; }); }
   function files(a) { return a.files || {}; }
+  // large view (IMAGE tab, presentation): the 2x PNG when built, else the 1x one. Thumbnails keep files.image.
+  function hdImage(a) { var f = files(a); return f.image_hd || f.image || null; }
   function available(a, v) {
     if (v === "report") return a.report_text != null || !!files(a).report;
+    if (v === "image") return !!hdImage(a);
     return !!files(a)[v];
   }
   function producerLine(a) {
@@ -205,19 +227,35 @@
 
   var API_PATH = { select: "/api/select", unselect: "/api/unselect", feedback: "/api/feedback", dismiss: "/api/feedback/dismiss" };
   function act(kind, o) {
+    if (isLive() && stale) { toast(t("stale.blocked")); return Promise.resolve(); }
     if (isLive()) {
       return api(API_PATH[kind], o).then(function (j) {
         if (j && j.ok) { toast(t("toast.saved")); return refreshData(); }
         toast(t("toast.error", { msg: errText(j) }));
       }).catch(function (e) { toast(t("toast.error", { msg: errText(e) })); });
     }
-    var text = instruction(kind, o);
+    copyInstruction(instruction(kind, o));
+    return Promise.resolve();
+  }
+  function copyInstruction(text) {
     copyText(text).then(function (ok) {
       if (ok) toast(t("toast.copied"), text);
       else showCopy(text);
     });
-    return Promise.resolve();
   }
+
+  /* ---------- file mode: action buttons look disabled but still copy (DESIGN §12.7) ---------- */
+  // Not the disabled attribute: the button must stay clickable (copy) and hoverable (tooltip).
+  function offTip() { return t("file.tip", { cmd: serveCommand() }); }
+  function offAttrs(attrs) {
+    if (isLive()) return attrs;
+    attrs.class = (attrs.class ? attrs.class + " " : "") + "is-off";
+    attrs["aria-disabled"] = "true";
+    attrs["data-tip"] = offTip();
+    attrs.title = ""; // empty, not absent: keeps the card's native title from showing over our tooltip
+    return attrs;
+  }
+  function offButton(attrs) { return h("button", offAttrs(attrs)); }
 
   function copyText(text) {
     function fallback() {
@@ -237,7 +275,8 @@
   }
 
   var toastTimer = null;
-  function toast(msg, detail) {
+  // sticky: stays until the next toast (export in progress)
+  function toast(msg, detail, sticky) {
     var el = $("#toast");
     // replaceChildren() turns non-Node arguments (null, undefined) into text, so pass Nodes only.
     var kids = [h("div", { text: msg == null ? "" : String(msg) })];
@@ -245,7 +284,7 @@
     el.replaceChildren.apply(el, kids);
     el.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { el.hidden = true; }, detail ? 6000 : 2500);
+    if (!sticky) toastTimer = setTimeout(function () { el.hidden = true; }, detail ? 6000 : 2500);
   }
 
   /* ---------- small dialog (note / feedback / copy fallback) ---------- */
@@ -290,6 +329,159 @@
     });
   }
 
+  /* ---------- export (DESIGN §12.3) ---------- */
+  var EXPORT_KINDS = ["pdf", "zip_selected", "zip_all"];
+  var exporting = false;
+  // deck of the presentation select; "All selected pages" or no decks → "main"
+  function exportDeck() {
+    var sel = $("#deck"), v = sel ? sel.value : "";
+    var names = ((D && D.decks) || []).map(function (d) { return d.name; });
+    return v && names.indexOf(v) >= 0 ? v : "main";
+  }
+  // command that starts the live gallery, shown in the disabled export button's tooltip
+  function serveCommand() {
+    var py = D && D.skill && D.skill.drafter_py, root = ws().root;
+    if (!py) return "python3 <skill>/scripts/drafter.py serve --open";
+    return (root ? "cd " + sq(root) + " && " : "") + "python3 " + sq(py) + " serve --open";
+  }
+  function setExporting(on) {
+    exporting = on;
+    $("#export-box").classList.toggle("busy", on);
+    $("#export-box").setAttribute("aria-busy", on ? "true" : "false");
+    Array.prototype.forEach.call($("#export-box").querySelectorAll("button"), function (b) { b.disabled = on; });
+  }
+  // file mode: sentence for the agent + the command (DESIGN §12.3, §12.7)
+  function exportInstruction(kind, deck) {
+    var line, args;
+    if (kind === "pdf") {
+      line = "pdf-drafter: export pdf " + deck;
+      args = ["export", "pdf", "--deck", sq(deck), "--out", sq(deck + ".pdf")];
+    } else if (kind === "zip_selected") {
+      line = "pdf-drafter: export zip --selected " + deck;
+      args = ["export", "zip", "--deck", sq(deck), "--out", sq(deck + "-selected.zip")];
+    } else {
+      line = "pdf-drafter: export zip --all";
+      args = ["export", "zip", "--all", "--out", sq("all-versions.zip")];
+    }
+    var py = D && D.skill && D.skill.drafter_py;
+    if (!py) return line;
+    var root = ws().root;
+    return line + "\n" + (root ? "cd " + sq(root) + " && " : "") + "python3 " + sq(py) + " " + args.join(" ");
+  }
+  function doExport(kind) {
+    closeExportMenu();
+    if (EXPORT_KINDS.indexOf(kind) < 0 || exporting) return;
+    var deck = exportDeck();
+    if (!isLive()) { copyInstruction(exportInstruction(kind, deck)); return; }
+    if (stale) { toast(t("stale.blocked")); return; }
+    setExporting(true);
+    toast(t("export.busy", { what: t("export.kind." + kind) }), null, true);
+    api("/api/export", { kind: kind, deck: deck }).then(function (j) {
+      if (j && j.ok) toast(t("export.done"), j.path || "");
+      else if (j && j.cancelled) toast(t("export.cancelled"));
+      else if (j && Array.isArray(j.missing) && j.missing.length)
+        toast(t("export.missing", { deck: deck }), j.missing.join(", ") + (j.error ? "\n" + errText(j) : ""));
+      else toast(t("toast.error", { msg: errText(j) }));
+    }).catch(function (e) {
+      toast(t("toast.error", { msg: errText(e) }));
+    }).then(function () { setExporting(false); });
+  }
+  function exportMenuOpen() { return !$("#export-menu").hidden; }
+  // File mode: the export button and menu items look disabled, explain on hover and copy on click.
+  // ▾ itself still opens the menu (it only chooses; nothing is written).
+  function renderExportState() {
+    var off = !isLive(), tip = off ? offTip() : "";
+    $("#export-box").classList.toggle("is-off", off);
+    Array.prototype.forEach.call(document.querySelectorAll("#export-btn, #export-menu [data-export]"), function (b) {
+      b.classList.toggle("is-off", off);
+      if (off) { b.setAttribute("aria-disabled", "true"); b.setAttribute("data-tip", tip); b.removeAttribute("title"); }
+      else {
+        b.removeAttribute("aria-disabled"); b.removeAttribute("data-tip");
+        if (b.id === "export-btn") b.title = t("export.title");
+      }
+    });
+  }
+  function openExportMenu() {
+    $("#export-menu").hidden = false;
+    $("#export-more").setAttribute("aria-expanded", "true");
+    var first = $("#export-menu [role=menuitem]");
+    if (first) first.focus();
+  }
+  function closeExportMenu(refocus) {
+    if (!exportMenuOpen()) return;
+    $("#export-menu").hidden = true;
+    $("#export-more").setAttribute("aria-expanded", "false");
+    if (refocus) $("#export-more").focus();
+  }
+
+  /* ---------- hover/focus tooltip for [data-tip] (file mode buttons, mode badge) ---------- */
+  var tipFor = null;
+  function showTip(el) {
+    var tip = $("#tip"), text = el.getAttribute("data-tip");
+    if (!tip || !text) return;
+    tipFor = el;
+    tip.textContent = text;
+    tip.hidden = false;
+    el.setAttribute("aria-describedby", "tip");
+    var r = el.getBoundingClientRect(), tw = tip.offsetWidth, th = tip.offsetHeight;
+    var vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
+    var x = Math.min(Math.max(8, r.left), vw - tw - 8);
+    var y = r.bottom + 6;
+    if (y + th > vh - 8 && r.top - th - 6 > 8) y = r.top - th - 6;
+    tip.style.left = Math.max(8, x) + "px";
+    tip.style.top = y + "px";
+  }
+  function hideTip() {
+    var tip = $("#tip");
+    if (tip) tip.hidden = true;
+    if (tipFor) tipFor.removeAttribute("aria-describedby");
+    tipFor = null;
+  }
+  function bindTips() {
+    function on(e) {
+      var el = e.target.closest && e.target.closest("[data-tip]");
+      if (el && el !== tipFor) showTip(el);
+    }
+    function off(e) {
+      if (!tipFor) return;
+      var to = e.relatedTarget;
+      if (to && tipFor.contains(to)) return;
+      hideTip();
+    }
+    document.addEventListener("mouseover", on);
+    document.addEventListener("mouseout", off);
+    document.addEventListener("focusin", on);
+    document.addEventListener("focusout", off);
+    document.addEventListener("click", function () { hideTip(); }, true);
+    window.addEventListener("scroll", hideTip, true);
+  }
+
+  /* ---------- live: old tab protection (DESIGN §12.7) ---------- */
+  // On focus, ask the server which workspace it serves. If it is not the one this page shows,
+  // the tab is stale (another workspace's server took the port): warn and block every action.
+  var pingBusy = false;
+  function checkServer() {
+    if (!isLive() || pingBusy) return;
+    var mine = normRoot(ws().root);
+    if (!mine) return;
+    pingBusy = true;
+    fetch("/api/ping", { cache: "no-store" }).then(function (res) { return res.json(); }).then(function (j) {
+      var theirs = j && j.workspace_root != null ? normRoot(j.workspace_root) : null;
+      if (theirs == null) return;           // unknown answer: do not guess
+      setStale(theirs !== mine, theirs);
+    }).catch(function () { /* server unreachable: actions will show their own error */ })
+      .then(function () { pingBusy = false; });
+  }
+  var staleRoot = null;
+  function setStale(on, theirs) {
+    stale = on;
+    staleRoot = theirs;
+    document.body.classList.toggle("stale", on);
+    var band = $("#stale");
+    band.hidden = !on;
+    if (on) band.replaceChildren(h("b", { text: t("stale.title") }), h("span", { text: " " + t("stale.body", { root: theirs || "?" }) }));
+  }
+
   /* ---------- hash: #<page> or #<page>/<attempt> ---------- */
   function parseHash() {
     var raw = decodeURIComponent((location.hash || "").replace(/^#/, ""));
@@ -324,9 +516,18 @@
     m.className = "mode " + mode;
     m.textContent = t("mode." + mode);
     m.title = t("mode." + mode + ".title");
+    var b = $("#mode-badge"), bm = sample ? "sample" : isLive() ? "live" : "file";
+    b.className = "mode-badge " + bm;
+    var kids = [h("span", { text: t("badge." + bm) })];
+    if (bm === "live") kids.unshift(h("span", { class: "dot", "aria-hidden": "true" }));
+    b.replaceChildren.apply(b, kids);
+    b.setAttribute("data-tip", t("badge." + bm + ".tip", { cmd: serveCommand() }));
+    b.setAttribute("aria-label", t("badge." + bm) + ". " + t("badge." + bm + ".tip", { cmd: serveCommand() }));
     $("#gen").textContent = D && D.generated ? t("gen", { time: fmtTime(D.generated), version: D.tool_version || "" }) : "";
     var sz = size();
     document.documentElement.style.setProperty("--ar", sz.w + " / " + sz.h);
+    renderExportState();
+    if (stale) setStale(true, staleRoot); // re-translate the band after a language change
   }
 
   function renderGroups() {
@@ -343,7 +544,7 @@
   }
 
   function renderNav() {
-    var nav = $("#nav");
+    var nav = $("#nav-pages");
     nav.replaceChildren();
     if (!state.group) return;
     nav.appendChild(h("div", { class: "nav-head" }, [h("div", { class: "nav-name", text: groupName(state.group) })]));
@@ -444,7 +645,7 @@
           h("span", { class: "badge sel", text: t("band.selected") }),
           h("b", { class: "mono", text: p.selected }),
           a ? h("span", { class: "band-title", text: a.title || t("card.untitled") }) : null,
-          h("button", { type: "button", class: "small band-unsel", text: t("act.unselect"), onclick: function () { askUnselect(p); } })
+          offButton({ type: "button", class: "small band-unsel", text: t("act.unselect"), onclick: function () { askUnselect(p); } })
         ]),
         a ? h("div", { class: "band-meta", text: [producerLine(a), a.parent ? t("card.parent", { id: a.parent }) : null].filter(Boolean).join(" · ") }) : null,
         chain,
@@ -539,10 +740,10 @@
     var acts = h("div", { class: "card-acts" }, [
       isSel(p, a)
         ? h("span", { class: "act-done", text: t("act.selected") })
-        : h("button", { type: "button", class: "small", text: t("act.select"), title: t("act.select.title"),
+        : offButton({ type: "button", class: "small", text: t("act.select"), title: t("act.select.title"),
           disabled: failed(a) || a.status === "pending" ? true : null,
           onclick: function (e) { e.stopPropagation(); askSelect(p, a); } }),
-      h("button", { type: "button", class: "small", text: t("act.feedback"), title: t("act.feedback.title"),
+      offButton({ type: "button", class: "small", text: t("act.feedback"), title: t("act.feedback.title"),
         onclick: function (e) { e.stopPropagation(); askFeedback(p, a); } })
     ]);
 
@@ -615,6 +816,7 @@
       var ma = mp && findAttempt(mp, state.modalId);
       if (ma) openModal(mp, ma); else closeModal();
     }
+    syncTopHeight();
     document.dispatchEvent(new CustomEvent("pdg:render"));
   }
 
@@ -734,7 +936,7 @@
       return;
     }
     if (view === "image") {
-      body.appendChild(h("img", { class: "png-view", src: bust(files(a).image), alt: a.id }));
+      body.appendChild(h("img", { class: "png-view", src: bust(hdImage(a)), alt: a.id }));
     } else if (view === "html") {
       var sz = size();
       var frame = h("iframe", { src: files(a).html, title: a.id + " HTML", style: "width:" + sz.w + "px;height:" + sz.h + "px" });
@@ -768,16 +970,18 @@
         h("span", { class: "fb-st", text: tVal("fb.", f.status, t("fb.open")) }),
         h("span", { class: "fb-text", text: f.text }),
         h("span", { class: "fb-at", text: (f.id ? f.id + " · " : "") + fmtTime(f.at) }),
-        f.status === "open" ? h("button", { type: "button", class: "small", text: t("act.dismiss"),
+        f.status === "open" ? offButton({ type: "button", class: "small", text: t("act.dismiss"),
           onclick: function () { act("dismiss", { id: f.id }); } }) : null
       ]));
     });
     var ta = h("textarea", { id: "fb-text", rows: "2", placeholder: t("viewer.feedbackPh"), "aria-label": t("viewer.feedbackPh") });
-    var add = h("button", { type: "button", class: "small", text: t("act.add"), onclick: function () {
+    // the text field stays usable in file mode: its text goes into the copied sentence
+    var add = offButton({ type: "button", class: "small", text: t("act.add"), onclick: function () {
       var v = ta.value.trim();
       if (!v) { toast(t("toast.empty")); ta.focus(); return; }
+      if (isLive() && stale) { toast(t("stale.blocked")); return; }
       act("feedback", { page: p.id, attempt: a.id, text: v });
-      ta.value = "";
+      if (isLive()) ta.value = "";
     } });
     var fbBox = h("div", { class: "foot-fb" }, [
       h("div", { class: "foot-h", text: t("viewer.feedback") }), list,
@@ -790,14 +994,14 @@
         h("div", { class: "foot-h", text: t("viewer.selection") }),
         h("span", { class: "badge sel", text: t("act.selected") }),
         p.selection_note ? h("div", { class: "band-note", text: t("viewer.selectedNote", { note: p.selection_note }) }) : null,
-        h("button", { type: "button", class: "small", text: t("act.unselect"), onclick: function () { askUnselect(p); } })
+        offButton({ type: "button", class: "small", text: t("act.unselect"), onclick: function () { askUnselect(p); } })
       ]);
     } else {
       var note = h("input", { type: "text", id: "sel-note", placeholder: t("viewer.notePh"), "aria-label": t("viewer.notePh") });
       selBox = h("div", { class: "foot-sel" }, [
         h("div", { class: "foot-h", text: t("viewer.selection") }),
         note,
-        h("button", { type: "button", class: "primary", text: t("act.select"), title: t("act.select.title"),
+        offButton({ type: "button", class: "primary", text: t("act.select"), title: t("act.select.title"),
           disabled: failed(a) || a.status === "pending" ? true : null,
           onclick: function () { askSelect(p, a, note.value.trim()); } })
       ]);
@@ -824,12 +1028,29 @@
     state.idx = n;
     show();
   }
+  // ↑/↓: previous/next round in display order, always to that round's first draft (no memory).
+  function moveRound(d) {
+    var p = findPage(state.modalPage), a = state.list[state.idx];
+    if (!p || !a) return;
+    var rs = orderedRounds(p).filter(function (r) { return (r.attempts || []).length; });
+    var i = -1;
+    rs.forEach(function (r, k) { if ((r.attempts || []).indexOf(a) >= 0) i = k; });
+    if (i < 0) return;
+    var r = rs[i + d];
+    if (r) goto(r.attempts[0].id);
+  }
   function goto(id) {
     var n = -1;
     state.list.forEach(function (a, i) { if (a.id === id) n = i; });
     if (n < 0) return;
     state.idx = n;
     show();
+  }
+
+  // the sidebar sticks under the top bar, whose height changes when it wraps
+  function syncTopHeight() {
+    var top = $("#top");
+    if (top) document.documentElement.style.setProperty("--top-h", top.offsetHeight + "px");
   }
 
   /* ---------- start ---------- */
@@ -904,6 +1125,28 @@
     });
     document.querySelectorAll("[data-dlg-cancel]").forEach(function (b) { b.addEventListener("click", closeDialog); });
     $("#toast").addEventListener("click", function () { $("#toast").hidden = true; });
+    $("#export-btn").addEventListener("click", function () { doExport("pdf"); });
+    $("#export-more").addEventListener("click", function (e) {
+      e.stopPropagation();
+      if (exportMenuOpen()) closeExportMenu(); else openExportMenu();
+    });
+    $("#export-menu").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-export]");
+      if (b) doExport(b.getAttribute("data-export"));
+    });
+    $("#export-menu").addEventListener("keydown", function (e) {
+      var items = Array.prototype.slice.call($("#export-menu").querySelectorAll("[role=menuitem]"));
+      var i = items.indexOf(document.activeElement);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault(); e.stopPropagation();
+        var n = (i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+        items[n].focus();
+      } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeExportMenu(true); }
+      else if (e.key === "Tab") closeExportMenu();
+    });
+    document.addEventListener("click", function (e) {
+      if (exportMenuOpen() && !e.target.closest("#export-box")) closeExportMenu();
+    });
 
     document.addEventListener("keydown", function (e) {
       if (dialogOpen()) {
@@ -918,13 +1161,21 @@
       if (e.key === "Escape") closeModal();
       else if (e.key === "ArrowLeft") { e.preventDefault(); move(-1); }
       else if (e.key === "ArrowRight") { e.preventDefault(); move(1); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); moveRound(-1); }
+      else if (e.key === "ArrowDown") { e.preventDefault(); moveRound(1); }
     });
     window.addEventListener("hashchange", function () { if (pages().length) applyHash(null); });
-    window.addEventListener("resize", fitHtml);
+    bindTips();
+    if (isLive()) {
+      window.addEventListener("focus", checkServer);
+      document.addEventListener("visibilitychange", function () { if (!document.hidden) checkServer(); });
+    }
+    window.addEventListener("resize", function () { fitHtml(); syncTopHeight(); });
+    syncTopHeight();
 
     renderAll();
     if (pages().length) applyHash(findPage(state.pageId));
-    if (isLive()) refreshData();
+    if (isLive()) refreshData().then(checkServer);
   }
 
   // public surface for present.js
@@ -939,6 +1190,7 @@
     load: load,
     store: store,
     modalOpen: function () { return !$("#modal").hidden; },
+    hdImage: hdImage,
     dialogOpen: dialogOpen
   };
 

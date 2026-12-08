@@ -4,13 +4,16 @@ from __future__ import annotations
 import base64
 import mimetypes
 import re
+import os
 import shutil
+import tempfile
+import zipfile
 from pathlib import Path
 from typing import List, Optional, Set, Tuple
 
 from . import state as st_mod
-from .build import CSS_COMMENT_RE, _is_external, build_attempt, is_stale
-from .util import DrafterError, write_text_atomic
+from .build import CSS_COMMENT_RE, _is_external, build_attempt, ensure_hd_png, is_stale, read_build
+from .util import DrafterError, fix_mode, write_text_atomic
 from .workspace import Workspace
 
 MIME_EXTRA = {".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf",
@@ -164,9 +167,9 @@ def export(ws: Workspace, kind: str, spec: Optional[str], selected: bool, out_di
                 r = build_attempt(ws, page, attempt)
                 if not r["ok"]:
                     warnings.append("%s/%s build failed (%s); exported anyway" % (page, attempt, ", ".join(r["errors"])))
-            src = adir / "out" / "page.png"
-            if not src.is_file():
-                raise DrafterError("%s/%s has no out/page.png" % (page, attempt), 1)
+            src = ensure_hd_png(ws, page, attempt)
+            if src is None:
+                raise DrafterError("%s/%s has no out/page.pdf to rasterize" % (page, attempt), 1)
             dst = out_dir / ("%s_%s.png" % (page, attempt))
             shutil.copy2(str(src), str(dst))
         elif kind == "html":
@@ -179,3 +182,177 @@ def export(ws: Workspace, kind: str, spec: Optional[str], selected: bool, out_di
             raise DrafterError("export kind must be png or html")
         files.append(str(dst))
     return {"kind": kind, "out": str(out_dir), "files": files, "warnings": warnings}
+
+
+# ---------- d1.1: export zip / export pdf (DESIGN §12.3) ----------
+
+EXPORT_KINDS = ("pdf", "zip_selected", "zip_all")
+
+
+def _safe_name(text: str) -> str:
+    out = "".join("_" if c in '/\\:*?"<>|' or ord(c) < 32 else c for c in (text or "").strip())
+    out = "_".join(out.split())
+    return out.strip("._") or "pdf-drafter"
+
+
+def default_name(ws: Workspace, kind: str, deck: Optional[str] = None) -> str:
+    """File name proposed in the save dialog."""
+    base = _safe_name(ws.title)
+    if kind == "pdf":
+        from .deck import pick_deck
+        name = pick_deck(ws, deck)
+        out = str(ws.decks[name].get("output") or (name + ".pdf"))
+        return Path(out).name
+    if kind == "zip_selected":
+        return "%s_images.zip" % base
+    if kind == "zip_all":
+        return "%s_all-versions.zip" % base
+    raise DrafterError("export kind must be one of: %s" % ", ".join(EXPORT_KINDS))
+
+
+def _out_file(path: Path, suffix: str) -> Path:
+    path = path.expanduser()
+    if path.is_dir():
+        raise DrafterError("--out must be a file path, not a folder: %s" % path)
+    if path.suffix.lower() != suffix:
+        path = path.with_name(path.name + suffix)
+    path = path.resolve()
+    if not path.parent.is_dir():
+        raise DrafterError("folder does not exist: %s" % path.parent)
+    return path
+
+
+def _write_via_temp(dst: Path, write) -> None:
+    """write(tmp_path) then rename into place, so a failed export never leaves half a file."""
+    fd, tmp = tempfile.mkstemp(prefix=".export.", suffix=dst.suffix, dir=str(dst.parent))
+    os.close(fd)
+    try:
+        write(Path(tmp))
+        fix_mode(tmp)
+        os.replace(tmp, str(dst))
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def selected_order(ws: Workspace, deck: Optional[str]) -> Tuple[Optional[str], List[Tuple[str, str]], List[str]]:
+    """(deck name or None, [(page, attempt)] in deck order, pages skipped for lack of a selection).
+
+    Uses the deck's page order (deck chosen like `deck build`); without decks, page order.
+    Excluded pages are left out.
+    """
+    from .deck import pick_deck
+    st = st_mod.load(ws.root)
+    name: Optional[str] = None
+    if ws.decks:
+        name = pick_deck(ws, deck)
+        pages = list(ws.decks[name].get("pages") or [])
+    elif deck:
+        raise DrafterError("drafter.json has no decks")
+    else:
+        pages = ws.page_ids(include_excluded=False)
+    excluded = set(ws.exclude)
+    plan, missing = [], []
+    for p in pages:
+        if p in excluded:
+            continue
+        ws.require_page(p)
+        a = st_mod.selected(st, p)
+        if a and ws.attempt_dir(p, a).is_dir():
+            plan.append((p, a))
+        else:
+            missing.append(p)
+    return name, plan, missing
+
+
+def all_versions(ws: Workspace) -> Tuple[List[Tuple[str, str]], List[str]]:
+    """Every attempt with a finished, successful build (no failed/pending, no excluded pages)."""
+    plan, skipped = [], []
+    for p in ws.page_ids(include_excluded=False):
+        for a in ws.attempt_ids(p):
+            meta, err = ws.read_meta(p, a)
+            b = read_build(ws, p, a)
+            pdf = ws.attempt_dir(p, a) / "out" / "page.pdf"
+            if err or meta.get("status") != "done" or not b or not b.get("ok") or not pdf.is_file():
+                skipped.append("%s/%s" % (p, a))
+                continue
+            plan.append((p, a))
+    return plan, skipped
+
+
+def export_zip(ws: Workspace, all_attempts: bool, deck: Optional[str], out: Path, log=print) -> dict:
+    """Zip of 2x PNGs. Selected: `01_<page>-<attempt>.png` in deck order. All: `<page>/<attempt>.png`."""
+    out = _out_file(out, ".zip")
+    warnings: List[str] = []
+    entries: List[Tuple[str, Path]] = []
+    deck_name = None
+    if all_attempts:
+        plan, skipped = all_versions(ws)
+        if not plan:
+            raise DrafterError("no successfully built attempts to export", 1)
+        for p, a in plan:
+            hd = ensure_hd_png(ws, p, a)
+            entries.append(("%s/%s.png" % (p, a), hd))
+        if skipped:
+            warnings.append("skipped (failed, pending or not built): %s" % ", ".join(skipped[:30])
+                            + (" …" if len(skipped) > 30 else ""))
+    else:
+        deck_name, plan, missing = selected_order(ws, deck)
+        if not plan:
+            raise DrafterError("no selected attempts to export", 1, {"missing": missing})
+        if missing:
+            warnings.append("pages without a selection (not in the zip): %s" % ", ".join(missing))
+        width = max(2, len(str(len(plan))))
+        for i, (p, a) in enumerate(plan, 1):
+            if is_stale(ws, p, a):
+                log("building %s/%s …" % (p, a))
+                r = build_attempt(ws, p, a)
+                if not r["ok"]:
+                    warnings.append("%s/%s build failed (%s); exported anyway" % (p, a, ", ".join(r["errors"])))
+            hd = ensure_hd_png(ws, p, a)
+            if hd is None:
+                raise DrafterError("%s/%s has no out/page.pdf to rasterize" % (p, a), 1)
+            entries.append(("%0*d_%s-%s.png" % (width, i, p, a), hd))
+
+    def write(tmp: Path) -> None:
+        with zipfile.ZipFile(str(tmp), "w", compression=zipfile.ZIP_STORED) as z:  # PNG is already compressed
+            for arc, src in entries:
+                z.write(str(src), arc)
+
+    _write_via_temp(out, write)
+    return {"kind": "zip_all" if all_attempts else "zip_selected", "deck": deck_name, "path": str(out),
+            "bytes": out.stat().st_size, "files": [arc for arc, _ in entries], "warnings": warnings}
+
+
+def export_pdf(ws: Workspace, deck: Optional[str], out: Path, log=print) -> dict:
+    """`deck build` of the deck's selected attempts, then a copy to `out`."""
+    from .deck import deck_build
+    out = _out_file(out, ".pdf")
+    r = deck_build(ws, deck, False, None, False, log=log)
+    _write_via_temp(out, lambda tmp: shutil.copyfile(r["output"], str(tmp)))
+    return {"kind": "pdf", "deck": r["deck"], "path": str(out), "bytes": out.stat().st_size,
+            "deck_output": r["output"], "pages": r["pages"], "warnings": r["warnings"]}
+
+
+def export_precheck(ws: Workspace, kind: str, deck: Optional[str]) -> None:
+    """Fail before the save dialog when the export cannot work (e.g. pages without a selection)."""
+    from .deck import deck_plan
+    if kind == "pdf":
+        deck_plan(ws, deck)
+    elif kind == "zip_selected":
+        _, plan, missing = selected_order(ws, deck)
+        if not plan:
+            raise DrafterError("no selected attempts to export", 1, {"missing": missing})
+    elif kind == "zip_all":
+        if not all_versions(ws)[0]:
+            raise DrafterError("no successfully built attempts to export", 1)
+    else:
+        raise DrafterError("export kind must be one of: %s" % ", ".join(EXPORT_KINDS))
+
+
+def run_export(ws: Workspace, kind: str, deck: Optional[str], out: Path, log=print) -> dict:
+    if kind == "pdf":
+        return export_pdf(ws, deck, out, log=log)
+    if kind in ("zip_selected", "zip_all"):
+        return export_zip(ws, kind == "zip_all", deck, out, log=log)
+    raise DrafterError("export kind must be one of: %s" % ", ".join(EXPORT_KINDS))

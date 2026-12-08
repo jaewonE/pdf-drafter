@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import shutil
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from . import state as st_mod
 from .brief import add_round, new_brief, render_template
@@ -106,11 +106,13 @@ def page_list(ws: Workspace) -> List[dict]:
 
 # ---------- rounds ----------
 
-def _new_meta(page: str, attempt: str, parent: Optional[str], refs: List[str]) -> dict:
+def _new_meta(page: str, attempt: str, parent: Optional[str], refs: List[str],
+              assigned_producer: Optional[str] = None) -> dict:
     pa = parse_attempt(attempt)
     return {
         "page": page, "id": attempt, "round": pa.round, "slot": pa.slot, "variant": pa.variant,
         "parent": parent, "refs": list(refs),
+        "assigned_producer": assigned_producer or None,
         "producer": {"agent": "", "model": "", "effort": ""},
         "title": "", "summary": "",
         "created": now_iso(), "status": "pending",
@@ -136,9 +138,63 @@ def _check_refs(ws: Workspace, page: str, ids: List[str], what: str) -> None:
             raise DrafterError("%s %s/%s does not exist" % (what, page, a))
 
 
-def round_new(ws: Workspace, page: str, slots: int, parent: Optional[str], refs: List[str],
-              round_no: Optional[int] = None) -> dict:
+NO_DEFAULTS_MSG = (
+    "no slot count: pass --slots N, or set round defaults first. Ask the user how many drafts each round "
+    "should have and which agent/model produces each slot (say that this setup applies to every later round "
+    "unless they ask otherwise), then save the answer with: drafter.py defaults --slots N "
+    "--producer a=\"…\" --producer b=\"…\"")
+
+
+def parse_producers(items: Optional[List[str]]) -> Dict[str, str]:
+    """["a=Claude Sonnet medium", ...] -> {"a": "Claude Sonnet medium"}. An empty value means "none"."""
+    out: Dict[str, str] = {}
+    for it in items or []:
+        if "=" not in it:
+            raise DrafterError("--producer must look like a=\"agent/model\" (got %r)" % it)
+        k, v = it.split("=", 1)
+        k = k.strip()
+        if not (len(k) == 1 and k in SLOTS):
+            raise DrafterError("--producer slot must be one letter a-z (got %r)" % k)
+        out[k] = v.strip()
+    return out
+
+
+def set_defaults(ws: Workspace, slots: Optional[int], producers: Dict[str, str], clear: bool) -> dict:
+    """`defaults`: update drafter.json round_defaults (DESIGN §12.6). Returns the new value."""
+    from .workspace import validate_round_defaults
+    rd = {} if clear else dict(ws.round_defaults)
+    if slots is not None:
+        if slots < 1 or slots > len(SLOTS):
+            raise DrafterError("--slots must be between 1 and %d" % len(SLOTS))
+        rd["slots"] = slots
+    if producers:
+        prods = dict(rd.get("producers") or {})
+        for k, v in producers.items():
+            if v:
+                prods[k] = v
+            else:
+                prods.pop(k, None)
+        rd["producers"] = dict(sorted(prods.items()))
+        if not rd["producers"]:
+            del rd["producers"]
+    validate_round_defaults(rd)
+    if rd:
+        ws.config["round_defaults"] = rd
+    else:
+        ws.config.pop("round_defaults", None)
+    ws.save_config()
+    return rd
+
+
+def round_new(ws: Workspace, page: str, slots: Optional[int], parent: Optional[str], refs: List[str],
+              round_no: Optional[int] = None, producers: Optional[Dict[str, str]] = None) -> dict:
     ws.require_page(page)
+    rd = ws.round_defaults
+    slots_default = slots is None
+    if slots is None:
+        slots = rd.get("slots")
+        if slots is None:
+            raise DrafterError(NO_DEFAULTS_MSG)
     if slots < 1 or slots > len(SLOTS):
         raise DrafterError("--slots must be between 1 and %d" % len(SLOTS))
     if parent:
@@ -171,24 +227,28 @@ def round_new(ws: Workspace, page: str, slots: int, parent: Optional[str], refs:
     # outside the round lock: fill the folders we own
     src = ws.attempt_dir(page, parent) if parent else None
     copied: List[str] = []
+    by_slot = dict(rd.get("producers") or {})
+    by_slot.update(producers or {})  # this round only; an empty value clears the default
+    assigned = {aid: (by_slot.get(parse_attempt(aid).slot) or None) for aid in made}
     for aid in made:
         d = adir / aid
         copied = _seed_files(ws, page, aid, d, src)
-        write_json_atomic(d / "meta.json", _new_meta(page, aid, parent, refs))
+        write_json_atomic(d / "meta.json", _new_meta(page, aid, parent, refs, assigned[aid]))
     with st_mod.edit(ws.root) as st:
         fb = [] if appending else st_mod.open_feedback(st, page)
-        brief_action = add_round(ws.page_dir(page) / "BRIEF.md", round_no, made, parent, refs, fb)
+        brief_action = add_round(ws.page_dir(page) / "BRIEF.md", round_no, made, parent, refs, fb, assigned)
         for f in fb:
             f["status"] = "applied"
             f["applied_in"] = "r%02d" % round_no
     for aid in made:
         write_text_atomic(adir / aid / "PROMPT.md", build_prompt(ws, page, aid))
     return {"page": page, "round": round_no, "attempts": made, "parent": parent, "refs": refs,
-            "seeded": copied, "brief": brief_action, "feedback_applied": [f["id"] for f in fb],
+            "seeded": copied, "brief": brief_action, "producers": assigned, "slots_from_defaults": slots_default, "feedback_applied": [f["id"] for f in fb],
             "dirs": [str(adir / a) for a in made]}
 
 
-def round_variant(ws: Workspace, page: str, variant: str, source: str) -> dict:
+def round_variant(ws: Workspace, page: str, variant: str, source: str,
+                  producers: Optional[Dict[str, str]] = None) -> dict:
     ws.require_page(page)
     if not VARIANT_RE.match(variant or ""):
         raise DrafterError("variant name must be lowercase letters/digits, e.g. full")
@@ -201,9 +261,11 @@ def round_variant(ws: Workspace, page: str, variant: str, source: str) -> dict:
             raise DrafterError("attempt %s/%s already exists" % (page, aid))
         os.mkdir(str(d))
     copied = copy_attempt_sources(ws.attempt_dir(page, source), d)
-    write_json_atomic(d / "meta.json", _new_meta(page, aid, source, []))
+    assigned = (producers or {}).get(sp.slot) or None  # variants get a producer only when given
+    write_json_atomic(d / "meta.json", _new_meta(page, aid, source, [], assigned))
     write_text_atomic(d / "PROMPT.md", build_prompt(ws, page, aid))
-    return {"page": page, "attempt": aid, "from": source, "seeded": copied, "dir": str(d)}
+    return {"page": page, "attempt": aid, "from": source, "seeded": copied, "dir": str(d),
+            "assigned_producer": assigned}
 
 
 # ---------- prompt ----------

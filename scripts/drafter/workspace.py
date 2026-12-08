@@ -34,6 +34,8 @@ LEVEL_CHECKS = ("blur_effects", "gradient_alpha")  # "error" | "warn" | "off"
 
 META_STATUSES = ("pending", "done", "failed")
 
+GALLERY_MODES = ("live", "file")  # DESIGN §12.7; missing = "live"
+
 
 def parse_size(s: str) -> Tuple[int, int]:
     key = (s or "").strip().lower()
@@ -100,6 +102,15 @@ class Workspace:
                 raise DrafterError("drafter.json: checks.%s must be \"error\", \"warn\" or \"off\"" % name)
         if c.get("visual_review", "user") not in ("user", "agent"):
             raise DrafterError("drafter.json: visual_review must be \"user\" or \"agent\"")
+        if c.get("gallery_mode", "live") not in GALLERY_MODES:
+            raise DrafterError("drafter.json: gallery_mode must be \"live\" or \"file\"")
+        validate_round_defaults(c.get("round_defaults"))
+
+    @property
+    def round_defaults(self) -> dict:
+        """drafter.json round_defaults ({} when unset). DESIGN §12.6."""
+        rd = self.config.get("round_defaults")
+        return rd if isinstance(rd, dict) else {}
 
     def save_config(self) -> None:
         write_json_atomic(self.root / CONFIG, self.config)
@@ -144,6 +155,11 @@ class Workspace:
         return str(self.config.get("visual_review") or "user")
 
     @property
+    def gallery_mode(self) -> str:
+        """drafter.json gallery_mode: "live" (default) or "file". DESIGN §12.7."""
+        return str(self.config.get("gallery_mode") or "live")
+
+    @property
     def decks(self) -> Dict[str, dict]:
         return dict(self.config.get("decks") or {})
 
@@ -155,6 +171,11 @@ class Workspace:
     @property
     def gallery_dir(self) -> Path:
         return self.root / "_gallery"
+
+    @property
+    def runtime_dir(self) -> Path:
+        """<root>/.drafter: machine-local runtime files (serve.json). Not versioned."""
+        return self.root / ".drafter"
 
     def page_dir(self, page: str) -> Path:
         return self.pages_dir / page
@@ -237,6 +258,25 @@ class Workspace:
         write_json_atomic(self.attempt_dir(page, attempt) / "meta.json", meta)
 
 
+def validate_round_defaults(rd) -> None:
+    """round_defaults: {"slots": 1..26 (optional), "producers": {"a": "free text", ...} (optional)}."""
+    if rd is None:
+        return
+    if not isinstance(rd, dict):
+        raise DrafterError("drafter.json: round_defaults must be an object")
+    slots = rd.get("slots")
+    if slots is not None and (not isinstance(slots, int) or isinstance(slots, bool) or not 1 <= slots <= 26):
+        raise DrafterError("drafter.json: round_defaults.slots must be an integer 1..26")
+    prods = rd.get("producers")
+    if prods is not None:
+        if not isinstance(prods, dict):
+            raise DrafterError("drafter.json: round_defaults.producers must be an object")
+        for k, v in prods.items():
+            if not (len(k) == 1 and "a" <= k <= "z") or not isinstance(v, str):
+                raise DrafterError("drafter.json: round_defaults.producers keys must be slot letters a-z "
+                                   "and values strings")
+
+
 def validate_meta(meta: dict, page: str, attempt: str) -> List[str]:
     """Return a list of problems (empty = valid). DESIGN §4.4."""
     probs = []
@@ -260,6 +300,9 @@ def validate_meta(meta: dict, page: str, attempt: str) -> List[str]:
         probs.append("producer must be {agent, model, effort} strings")
     if meta.get("parent") is not None and not isinstance(meta.get("parent"), str):
         probs.append("parent must be a string or null")
+    ap = meta.get("assigned_producer")
+    if ap is not None and not isinstance(ap, str):
+        probs.append("assigned_producer must be a string or null")
     if not isinstance(meta.get("refs", []), list):
         probs.append("refs must be a list")
     if meta.get("status") not in META_STATUSES:

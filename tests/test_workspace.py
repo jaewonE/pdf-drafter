@@ -19,6 +19,7 @@ class InitTest(WorkspaceCase):
         self.assertEqual(cfg["size"], {"width": 1920, "height": 1080})
         self.assertEqual(cfg["decks"]["main"]["pages"], ["s01"])
         self.assertIn("--page-w: 1920px", self.read("shared/styles/tokens.css"))
+        self.assertIn(".drafter/", self.read(".gitignore").splitlines())
 
     def test_written_files_are_not_private(self) -> None:
         """Atomic writes use mkstemp (0600); files must end up with normal permissions."""
@@ -258,6 +259,69 @@ class UsageTest(WorkspaceCase):
         code, _, out = run(self.ws, "page", "list", as_json=False)
         self.assertEqual(code, 0)
         self.assertIn("s01", out)
+
+
+
+class RoundDefaultsTest(WorkspaceCase):
+    """DESIGN §12.6: round_defaults, `defaults`, round new without --slots, --producer."""
+
+    def config(self) -> dict:
+        return json.loads(self.read("drafter.json"))
+
+    def test_no_defaults_needs_slots(self) -> None:
+        self.assertNotIn("round_defaults", self.config())  # init does not set them
+        code, data, out = run(self.ws, "round", "new", "s01")
+        self.assertEqual(code, 2)
+        self.assertIn("defaults --slots", data["error"])
+        self.assertFalse((self.ws / "pages" / "s01" / "attempts" / "r01-a").exists())
+        shown = self.cli("defaults")
+        self.assertIsNone(shown["round_defaults"])
+        self.assertFalse(shown["changed"])
+
+    def test_defaults_and_overrides(self) -> None:
+        d = self.cli("defaults", "--slots", "3", "--producer", "a=Claude Sonnet medium",
+                     "--producer", "b=Codex sol | high", "--producer", "c=Gemini via agy")
+        self.assertTrue(d["changed"])
+        self.assertEqual(self.config()["round_defaults"], {
+            "slots": 3, "producers": {"a": "Claude Sonnet medium", "b": "Codex sol | high", "c": "Gemini via agy"}})
+        r = self.cli("round", "new", "s01")
+        self.assertEqual(r["attempts"], ["r01-a", "r01-b", "r01-c"])
+        self.assertTrue(r["slots_from_defaults"])
+        self.assertEqual(self.meta("s01", "r01-a")["assigned_producer"], "Claude Sonnet medium")
+        self.assertEqual(self.meta("s01", "r01-c")["assigned_producer"], "Gemini via agy")
+        brief = self.read("pages/s01/BRIEF.md")
+        self.assertIn("| r01-a | Claude Sonnet medium | |", brief)
+        self.assertIn("| r01-b | Codex sol \\| high | |", brief)
+        # this round only: 2 slots, slot a overridden, slot b cleared
+        r = self.cli("round", "new", "s01", "--slots", "2", "--producer", "a=Opus", "--producer", "b=")
+        self.assertEqual(r["producers"], {"r02-a": "Opus", "r02-b": None})
+        self.assertIsNone(self.meta("s01", "r02-b")["assigned_producer"])
+        self.assertIn("| r02-a | Opus | |", self.read("pages/s01/BRIEF.md"))
+        self.assertEqual(self.config()["round_defaults"]["producers"]["a"], "Claude Sonnet medium")
+        # extra slots beyond the defaults have no producer; build-time meta validation accepts the field
+        r = self.cli("round", "new", "s01", "--slots", "4")
+        self.assertIsNone(self.meta("s01", "r03-d")["assigned_producer"])
+        from drafter.workspace import validate_meta
+        self.assertEqual(validate_meta(self.meta("s01", "r03-a"), "s01", "r03-a"), [])
+        # variant: producer only when given
+        v = self.cli("round", "new", "s01", "--variant", "full", "--from", "r01-a", "--producer", "a=Opus")
+        self.assertEqual(self.meta("s01", "r01-a-full")["assigned_producer"], "Opus")
+        self.cli("round", "new", "s01", "--variant", "x", "--from", "r01-a", "--slots", "2", expect=2)
+        # update and clear
+        self.cli("defaults", "--producer", "b=")
+        self.assertNotIn("b", self.config()["round_defaults"]["producers"])
+        self.cli("defaults", "--slots", "0", expect=2)
+        self.cli("defaults", "--producer", "ab=x", expect=2)
+        self.cli("defaults", "--producer", "noequals", expect=2)
+        self.cli("defaults", "--clear")
+        self.assertNotIn("round_defaults", self.config())
+        self.cli("round", "new", "s01", expect=2)
+
+    def test_invalid_config(self) -> None:
+        cfg = self.config()
+        cfg["round_defaults"] = {"slots": "three"}
+        (self.ws / "drafter.json").write_text(json.dumps(cfg))
+        self.cli("page", "list", expect=2)
 
 
 if __name__ == "__main__":

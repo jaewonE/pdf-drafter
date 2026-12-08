@@ -84,19 +84,26 @@ def cmd_page(args) -> Result:
 
 
 def cmd_round(args) -> Result:
-    from .rounds import round_new, round_variant
+    from .rounds import parse_producers, round_new, round_variant
     ws = _ws(args)
+    producers = parse_producers(args.producer)
     if args.variant or args.source:
         if not (args.variant and args.source):
             raise DrafterError("--variant and --from go together")
-        if args.parent or args.ref or args.round is not None:
-            raise DrafterError("--variant cannot be combined with --parent, --ref or --round")
-        r = round_variant(ws, args.page, args.variant, args.source)
+        if args.parent or args.ref or args.round is not None or args.slots is not None:
+            raise DrafterError("--variant cannot be combined with --parent, --ref, --round or --slots")
+        r = round_variant(ws, args.page, args.variant, args.source, producers)
         lines = ["created variant %s/%s from %s" % (r["page"], r["attempt"], r["from"]),
                  "  %s" % r["dir"], "  prompt: %s/PROMPT.md" % r["dir"]]
+        if r["assigned_producer"]:
+            lines.append("  producer: %s" % r["assigned_producer"])
         return r, lines, EXIT_OK
-    r = round_new(ws, args.page, args.slots, args.parent, args.ref or [], args.round)
-    lines = ["round %d for %s: %s" % (r["round"], r["page"], ", ".join(r["attempts"]))]
+    r = round_new(ws, args.page, args.slots, args.parent, args.ref or [], args.round, producers)
+    lines = ["round %d for %s: %s%s" % (r["round"], r["page"], ", ".join(r["attempts"]),
+                                        "  (slot count from defaults)" if r["slots_from_defaults"] else "")]
+    if any(r["producers"].values()):
+        lines.append("  producers: " + "; ".join("%s = %s" % (a, p or "(unassigned)")
+                                                 for a, p in r["producers"].items()))
     lines.append("  base: %s%s" % (r["parent"] or "none (blank skeleton)",
                                     ("; refs: " + ", ".join(r["refs"])) if r["refs"] else ""))
     lines.append("  BRIEF.md: Round %d section %s" % (r["round"], r["brief"]))
@@ -106,6 +113,26 @@ def cmd_round(args) -> Result:
         lines.append("  %s/PROMPT.md" % d)
     lines.append("next: fill the Round %d section of BRIEF.md, then hand each PROMPT.md to a producer" % r["round"])
     return r, lines, EXIT_OK
+
+
+def cmd_defaults(args) -> Result:
+    from .rounds import parse_producers, set_defaults
+    ws = _ws(args)
+    producers = parse_producers(args.producer)
+    if args.slots is None and not producers and not args.clear:
+        rd = ws.round_defaults
+        changed = False
+    else:
+        rd = set_defaults(ws, args.slots, producers, args.clear)
+        changed = True
+    if not rd:
+        lines = ["round defaults: not set (round new needs --slots)"]
+    else:
+        lines = ["round defaults%s:" % (" saved" if changed else ""),
+                 "  slots: %s" % (rd.get("slots") if rd.get("slots") is not None else "(not set)")]
+        for k, v in sorted((rd.get("producers") or {}).items()):
+            lines.append("  producer %s: %s" % (k, v))
+    return {"round_defaults": rd or None, "changed": changed}, lines, EXIT_OK
 
 
 def cmd_prompt(args) -> Result:
@@ -336,8 +363,28 @@ def cmd_deck(args) -> Result:
 
 
 def cmd_export(args) -> Result:
-    from .export import export
+    from .export import export, export_pdf, export_zip
     ws = _ws(args)
+    if args.kind in ("zip", "pdf"):
+        if args.target or args.selected:
+            raise DrafterError("export %s takes no <page/attempt> or --selected (use --deck / --all)" % args.kind)
+        if args.kind == "pdf":
+            if args.all:
+                raise DrafterError("--all is only for export zip")
+            r = export_pdf(ws, args.deck, Path(args.out), log=_log(args))
+            lines = ["exported deck %s (%d pages) → %s (%s)" % (r["deck"], len(r["pages"]), r["path"],
+                                                                human_bytes(r["bytes"]))]
+            from .gallery import refresh_quiet
+            refresh_quiet(ws)
+        else:
+            if args.all and args.deck:
+                raise DrafterError("--deck does not apply with --all")
+            r = export_zip(ws, args.all, args.deck, Path(args.out), log=_log(args))
+            lines = ["exported %d image(s) (2x) → %s (%s)" % (len(r["files"]), r["path"], human_bytes(r["bytes"]))]
+        lines += ["  warn: " + w for w in r["warnings"]]
+        return r, lines, EXIT_OK
+    if args.all or args.deck:
+        raise DrafterError("--all and --deck are only for export zip|pdf")
     r = export(ws, args.kind, args.target, args.selected, Path(args.out), log=_log(args))
     lines = ["exported %d %s file(s) to %s" % (len(r["files"]), args.kind, r["out"])]
     lines += ["  " + f for f in r["files"]] + ["  warn: " + w for w in r["warnings"]]
@@ -358,9 +405,30 @@ def cmd_gallery(args) -> Result:
 
 
 def cmd_serve(args) -> Result:
-    from .serve import serve
+    from .serve import serve, serve_status, serve_stop
+    if args.status and args.stop:
+        raise DrafterError("use only one of --status and --stop")
     ws = _ws(args)
-    code = serve(ws, args.port, args.open, log=_log(args))
+    if args.status:
+        rec = serve_status(ws)
+        if rec is None:
+            return {"running": False}, ["no gallery server is running for %s" % ws.root], EXIT_CHECK
+        return ({"running": True, "url": rec["url"], "pid": rec["pid"], "port": rec["port"],
+                 "started": rec.get("started")}, [rec["url"]], EXIT_OK)
+    if args.stop:
+        rec = serve_stop(ws)
+        if rec is None:
+            return {"running": False, "stopped": False}, ["no gallery server is running for %s" % ws.root], EXIT_CHECK
+        if not rec["exited"]:
+            return ({"running": True, "stopped": False, "pid": rec["pid"], "url": rec["url"]},
+                    ["sent SIGTERM to pid %d but it is still running" % rec["pid"]], EXIT_CHECK)
+        return ({"running": False, "stopped": True, "pid": rec["pid"], "url": rec["url"]},
+                ["stopped gallery server %s (pid %d)" % (rec["url"], rec["pid"])], EXIT_OK)
+    reused = {}
+    code = serve(ws, args.port, args.open, log=_log(args), on_reuse=reused.update)
+    if reused:
+        return ({"reused": True, "running": True, "url": reused["url"], "pid": reused["pid"],
+                 "port": reused["port"]}, [], code)
     return {"stopped": True}, [], code
 
 
@@ -404,13 +472,22 @@ def make_parser() -> argparse.ArgumentParser:
     rs = s.add_subparsers(dest="round_cmd", metavar="new", parser_class=_Parser)
     a = rs.add_parser("new", help="round new <page> --slots N [--parent ID] [--ref ID ...] | --variant NAME --from ID")
     a.add_argument("page")
-    a.add_argument("--slots", type=int, default=3)
+    a.add_argument("--slots", type=int, help="number of slots (default: round_defaults.slots, see `defaults`)")
+    a.add_argument("--producer", action="append", metavar="SLOT=TEXT",
+                   help="assigned producer for this round only, e.g. a=\"Claude Sonnet medium\" (repeatable)")
     a.add_argument("--parent")
     a.add_argument("--ref", nargs="+", action="extend")
     a.add_argument("--round", type=int, help="add slots to this round number instead of starting the next one")
     a.add_argument("--variant")
     a.add_argument("--from", dest="source")
     s.set_defaults(fn=cmd_round)
+
+    s = sub.add_parser("defaults", help="show or save round defaults: slot count and producer per slot")
+    s.add_argument("--slots", type=int)
+    s.add_argument("--producer", action="append", metavar="SLOT=TEXT",
+                   help="e.g. a=\"Claude Sonnet medium\" (repeatable; an empty value removes that slot)")
+    s.add_argument("--clear", action="store_true", help="remove the saved defaults (then apply --slots/--producer)")
+    s.set_defaults(fn=cmd_defaults)
 
     s = sub.add_parser("prompt", help="print the slot instructions (PROMPT.md)")
     s.add_argument("page")
@@ -476,20 +553,27 @@ def make_parser() -> argparse.ArgumentParser:
     ds.add_parser("list")
     s.set_defaults(fn=cmd_deck)
 
-    s = sub.add_parser("export", help="export png|html <page/attempt | --selected> --out DIR")
-    s.add_argument("kind", choices=["png", "html"])
+    s = sub.add_parser("export", help="export png|html <page/attempt | --selected> --out DIR | "
+                                      "export zip [--all] [--deck NAME] --out FILE.zip | "
+                                      "export pdf [--deck NAME] --out FILE.pdf")
+    s.add_argument("kind", choices=["png", "html", "zip", "pdf"])
     s.add_argument("target", nargs="?")
     s.add_argument("--selected", action="store_true")
-    s.add_argument("--out", required=True)
+    s.add_argument("--all", action="store_true", help="zip: every successfully built attempt as <page>/<attempt>.png")
+    s.add_argument("--deck", help="zip/pdf: deck whose order and pages to use (default: like deck build)")
+    s.add_argument("--out", required=True, help="png/html: folder; zip/pdf: file")
     s.set_defaults(fn=cmd_export)
 
     s = sub.add_parser("gallery", help="regenerate _gallery/ and print its path")
     s.add_argument("--open", action="store_true", help="open it in the default browser")
     s.set_defaults(fn=cmd_gallery)
 
-    s = sub.add_parser("serve", help="live gallery on 127.0.0.1 with select/feedback buttons")
-    s.add_argument("--port", type=int, default=8765)
-    s.add_argument("--open", action="store_true")
+    s = sub.add_parser("serve", help="live gallery on 127.0.0.1 with select/feedback buttons "
+                                     "(reuses this workspace's running server)")
+    s.add_argument("--port", type=int, default=8765, help="first port to try (next free one is used)")
+    s.add_argument("--open", action="store_true", help="open the gallery URL in the default browser")
+    s.add_argument("--status", action="store_true", help="print the running server's URL (exit 1 if none)")
+    s.add_argument("--stop", action="store_true", help="stop the running server of this workspace (SIGTERM)")
     s.set_defaults(fn=cmd_serve)
 
     s = sub.add_parser("migrate", help="upgrade the workspace format (backs up first)")

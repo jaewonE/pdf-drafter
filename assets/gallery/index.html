@@ -7,39 +7,60 @@
 <link rel="stylesheet" href="gallery.css">
 </head>
 <body>
-<header class="top">
+<header class="top" id="top">
   <div class="top-row">
     <h1><span class="brand">pdf-drafter</span><span class="ws-title" id="ws-title"></span></h1>
-    <span class="mode" id="mode"></span>
+    <span class="mode-badge" id="mode-badge" tabindex="0" role="note"></span>
     <div class="groups" id="groups" role="tablist" data-i18n-aria="top.groups"></div>
     <div class="actions">
       <span class="present-box" id="present-box">
         <select id="deck" data-i18n-title="present.deck.title" data-i18n-aria="present.deck.title"></select>
         <button type="button" id="present-btn" data-i18n="present.btn" data-i18n-title="present.title"></button>
       </span>
-      <span class="act-label" data-i18n="top.size"></span>
-      <div class="seg" id="size" role="group" data-i18n-aria="top.size.title">
-        <button type="button" data-size="50">50%</button>
-        <button type="button" data-size="100">100%</button>
-        <button type="button" data-size="150">150%</button>
-        <button type="button" data-size="200">200%</button>
-      </div>
-      <span class="act-label" data-i18n="top.sort"></span>
-      <div class="seg" id="sort" role="group" data-i18n-aria="top.sort">
-        <button type="button" data-sort="desc" data-i18n="sort.desc" data-i18n-title="sort.desc.title"></button>
-        <button type="button" data-sort="asc" data-i18n="sort.asc" data-i18n-title="sort.asc.title"></button>
-      </div>
-      <div class="seg" id="lang" role="group" data-i18n-aria="top.lang.title">
-        <button type="button" data-lang="en">EN</button>
-        <button type="button" data-lang="ko">KO</button>
+      <div class="split" id="export-box">
+        <button type="button" class="split-main" id="export-btn" data-export="pdf" data-i18n-title="export.title"><svg class="ico-pdf" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3.5 1.5h6l3 3v10h-9z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M9.5 1.5v3h3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><text x="8" y="12.2" text-anchor="middle" font-size="4.6" font-weight="700" font-family="Helvetica, Arial, sans-serif" fill="currentColor">PDF</text></svg><span data-i18n="export.btn"></span></button>
+        <button type="button" class="split-more" id="export-more" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu" data-i18n-title="export.more" data-i18n-aria="export.more">▾</button>
+        <div class="menu" id="export-menu" role="menu" hidden>
+          <button type="button" role="menuitem" data-export="pdf" data-i18n="export.pdf"></button>
+          <button type="button" role="menuitem" data-export="zip_selected" data-i18n="export.zipSelected"></button>
+          <button type="button" role="menuitem" data-export="zip_all" data-i18n="export.zipAll"></button>
+        </div>
       </div>
     </div>
   </div>
-  <div class="gen" id="gen"></div>
 </header>
+<div class="stale-band" id="stale" role="alert" hidden></div>
 
 <div class="layout">
-  <aside id="nav" data-i18n-aria="nav.label"></aside>
+  <aside id="nav" data-i18n-aria="nav.label">
+    <div class="nav-pages" id="nav-pages"></div>
+    <div class="nav-settings" id="nav-settings" role="group" data-i18n-aria="settings.label">
+      <div class="set-row">
+        <span class="act-label" data-i18n="top.sort"></span>
+        <div class="seg" id="sort" role="group" data-i18n-aria="top.sort">
+          <button type="button" data-sort="desc" data-i18n="sort.desc" data-i18n-title="sort.desc.title"></button>
+          <button type="button" data-sort="asc" data-i18n="sort.asc" data-i18n-title="sort.asc.title"></button>
+        </div>
+      </div>
+      <div class="set-row">
+        <span class="act-label" data-i18n="top.size"></span>
+        <div class="seg" id="size" role="group" data-i18n-aria="top.size.title">
+          <button type="button" data-size="50">50%</button>
+          <button type="button" data-size="100">100%</button>
+          <button type="button" data-size="150">150%</button>
+          <button type="button" data-size="200">200%</button>
+        </div>
+      </div>
+      <div class="set-row">
+        <div class="seg" id="lang" role="group" data-i18n-aria="top.lang.title">
+          <button type="button" data-lang="en">EN</button>
+          <button type="button" data-lang="ko">KO</button>
+        </div>
+        <span class="mode" id="mode"></span>
+      </div>
+      <div class="gen" id="gen"></div>
+    </div>
+  </aside>
   <main id="page"></main>
 </div>
 
@@ -81,6 +102,7 @@
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<div class="tip" id="tip" role="tooltip" hidden></div>
 
 <script src="i18n.js"></script>
 <script src="data.js"></script>

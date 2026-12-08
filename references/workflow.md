@@ -17,6 +17,16 @@ Command prefix below: `drafter` = `python3 "<skill>/scripts/drafter.py"`.
    If the user gives references (PDFs, screenshots, a brand guide), put them in a page's `refs/` or a `rules/refs/` folder and derive the rules from them. Ask when a rule is a matter of taste.
 5. `drafter page add <id> "<title>"` for each page. IDs are a lowercase prefix plus two digits; the prefix is the group (`s01` slides, `t01` templates…). Set group labels in `drafter.json`.
 6. Edit `drafter.json` → `decks` with the page order of each output PDF.
+7. Ask the setup questions, **in this order**, one at a time or batched (skip what the user already said). End by stating: "Unless you ask otherwise, I will apply these settings to all later work."
+   1. **Gallery mode** (recommend live):
+      - *live*: a local server on 127.0.0.1 opened in the default browser. Select, Feedback and Export save directly from the page; Export asks where to save.
+      - *file*: open `_gallery/index.html` directly. Read-only: those buttons only copy a sentence to paste to you. No background process.
+      Save: set `"gallery_mode": "live"` or `"file"` in `drafter.json`.
+   2. **Round setup:** drafts per round and the producer (agent/model/effort) of each slot. Propose one from the agents you can use. Save: `drafter defaults --slots 3 --producer a="…" --producer b="…" …`.
+8. Open the gallery:
+   - live: start `drafter serve --open` as a background process. If a server for this workspace is already running it is reused (`serve --status` prints its URL; `serve --stop` stops it). Other workspaces may run their own servers at the same time on other ports.
+   - file: `drafter gallery --open`.
+   In both cases tell the user the file path `<workspace>/_gallery/index.html` too. PDF builds never need the server.
 
 ## 2. Writing a brief (round 1)
 
@@ -28,7 +38,11 @@ Write `pages/<id>/BRIEF.md` following [brief-format.md](brief-format.md). Put co
 
 ## 3. Running a round
 
-1. Decide slots with the user: how many drafts, and which producer (model/agent) per slot if the environment offers a choice. If the user gave no instruction, propose the previous round's setup and confirm.
+1. Slots and producers:
+   - If the user said how many drafts and who produces each, use that for this round.
+   - Otherwise use `drafter defaults` (the saved `round_defaults`).
+   - If neither exists (setup question 2 was skipped; `round new` exits 2 and says so), ask it now: how many drafts per round, and which agent/model (and effort) produces each slot. State explicitly: "Unless you ask otherwise, I will apply this setup to every later round." Save the answer: `drafter defaults --slots 3 --producer a="Claude Sonnet medium" --producer b="…" …`.
+   - A later instruction that differs ("this time 5 drafts", "use Codex for b") applies to that round only (`round new --slots 5 --producer b="…"`), unless the user says to keep it; then update `defaults`.
 2. `drafter round new <page> --slots N [--parent <id>] [--ref <id> …]`
    - Creates `attempts/rRR-a…`, copying the parent's source into each slot when `--parent` is given.
    - Appends a `## Round N` skeleton to the brief and moves open gallery feedback into it verbatim.
@@ -39,8 +53,8 @@ Write `pages/<id>/BRIEF.md` following [brief-format.md](brief-format.md). Put co
    - Every attempt: `build` ok, `REPORT.md` present, `meta.json` title/summary/producer filled.
    - Check that requested removals are gone and requested copy is present (`grep` in `index.html`).
    - A failed slot stays as `failed`; do not delete it. Re-run or report it.
-6. `drafter gallery` and report to the user:
-   - gallery path (or `drafter serve --open` for live buttons),
+6. Report to the user (the live gallery picks up new builds on reload; run `drafter gallery` if you need to regenerate the file version):
+   - the live gallery URL and the `_gallery/index.html` path,
    - a table: attempt, producer, one-line idea, check result (warnings included),
    - that you did not review images (unless `visual_review` is `agent`),
    - any change you made to `rules/` or `shared/` this round.
@@ -70,7 +84,10 @@ Use only when the user explicitly asks to change an existing draft without a new
 - Previous deck files are archived automatically.
 - `--compress` re-encodes images (smaller file, lossy). Use when the user needs a size limit.
 - `--copy-to DIR` also copies the result (e.g. `~/Downloads`).
-- `drafter export png --selected --out DIR` for slide images; `export html <page>/<attempt> --out DIR` for a single self-contained HTML file.
+- `drafter export pdf [--deck NAME] --out FILE.pdf` builds the deck and writes it where the user wants it.
+- `drafter export zip [--deck NAME] --out FILE.zip`: selected drafts as 2x PNG in deck order; `export zip --all --out FILE.zip`: every built version.
+- In the live gallery the user can do the same with the Export button; it opens a macOS save dialog each time.
+- `drafter export png --selected --out DIR` for loose slide images; `export html <page>/<attempt> --out DIR` for a single self-contained HTML file.
 
 ## 8. Asking questions
 

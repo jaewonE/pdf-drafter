@@ -17,6 +17,8 @@
     "gradient_alpha": "error", "blur_effects": "warn"
   },
   "visual_review": "user",
+  "gallery_mode": "live",
+  "round_defaults": {"slots": 3, "producers": {"a": "Claude Sonnet medium", "b": "Codex high", "c": "Gemini via agy"}},
   "decks": {"main": {"title": "Pitch deck", "pages": ["s01", "s02"], "output": "deck.pdf"}}
 }
 ```
@@ -31,6 +33,8 @@
 | `read_files` | Workspace-relative files every slot prompt tells producers to read first. |
 | `checks` | `true`/`false` per check; `min_font_px` is a number; `gradient_alpha` and `blur_effects` are `"error"`, `"warn"` or `"off"`. |
 | `visual_review` | `"user"` (default: agents must not open rendered images) or `"agent"`. |
+| `gallery_mode` | `"live"` (default when absent) or `"file"`. Set from the user's answer to the first setup question; decides how the agent opens the gallery. |
+| `round_defaults` | Optional. Drafts per round (`slots`, 1–26) and the producer of each slot letter (free text). Absent until the user answers the round-setup question; change it with `drafter defaults`. |
 | `decks` | Named outputs: page order and file name in `decks/<name>/`. |
 
 ## state.json (written only by the tool)
@@ -48,7 +52,7 @@ Change it only through `select`, `unselect`, `feedback`, `inplace`, `history` or
 {
   "page": "s02", "id": "r02-b", "round": 2, "slot": "b", "variant": null,
   "parent": "r01-b", "refs": ["r01-c"],
-  "producer": {"agent": "", "model": "", "effort": ""},
+  "producer": {"agent": "", "model": "", "effort": ""}, "assigned_producer": "Codex high",
   "title": "", "summary": "",
   "created": "2026-12-08T13:00:00+09:00", "status": "pending",
   "exceptions": []

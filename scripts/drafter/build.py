@@ -17,6 +17,8 @@ CSS_URL_RE = re.compile(r"url\(\s*(['\"]?)(.*?)\1\s*\)", re.I | re.S)
 CSS_IMPORT_RE = re.compile(r"@import\s+(?:url\(\s*)?['\"]?([^'\")\s;]+)", re.I)
 CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 
+HD_PNG = "page@2x.png"  # 2x raster for the viewer, present mode and exports (DESIGN §12.5)
+
 CHECK_ORDER = ["meta", "render", "overflow", "single_page", "min_font_px", "type3_fonts", "external_requests",
                "blur_effects", "gradient_alpha", "text_layer"]
 
@@ -228,8 +230,8 @@ def build_attempt(ws: Workspace, page: str, attempt: str, check_js: Path = CHECK
     started = time.monotonic()
     out = adir / "out"
     out.mkdir(exist_ok=True)
-    pdf, png = out / "page.pdf", out / "page.png"
-    for f in (pdf, png):
+    pdf, png, png2x = out / "page.pdf", out / "page.png", out / HD_PNG
+    for f in (pdf, png, png2x):
         if f.exists():
             f.unlink()
     meta, merr = ws.read_meta(page, attempt)
@@ -240,7 +242,8 @@ def build_attempt(ws: Workspace, page: str, attempt: str, check_js: Path = CHECK
     cfg = ws.checks
     opts = {"width": ws.width, "height": ws.height, "min_font_px": cfg.get("min_font_px") or 0}
     try:
-        render_res = rnd.render(adir / "index.html", pdf, png, ws.width, ws.height, ws.root, check_js, opts)
+        render_res = rnd.render(adir / "index.html", pdf, png, ws.width, ws.height, ws.root, check_js, opts,
+                                out_png2x=png2x)
     except DrafterError as e:
         if e.code == 2:
             raise
@@ -270,6 +273,7 @@ def build_attempt(ws: Workspace, page: str, attempt: str, check_js: Path = CHECK
         "checks": checks,
         "pdf": None,
         "png": None,
+        "png_hd": None,
     }
     if insp:
         result["pdf"] = {k: insp.get(k) for k in ("pages", "size_pt", "bytes", "fonts", "images", "text_chars")}
@@ -277,12 +281,29 @@ def build_attempt(ws: Workspace, page: str, attempt: str, check_js: Path = CHECK
     if render_res.get("png"):
         result["png"] = {"path": "out/page.png", "width": render_res["png"].get("width"),
                          "height": render_res["png"].get("height")}
+    if render_res.get("png2x") and png2x.is_file():
+        result["png_hd"] = {"path": "out/" + HD_PNG, "width": render_res["png2x"].get("width"),
+                            "height": render_res["png2x"].get("height")}
     write_json_atomic(out / "build.json", result)
     if not merr:
         meta["status"] = "done" if ok else "failed"
         ws.write_meta(page, attempt, meta)
     result["dir"] = str(adir)
     return result
+
+
+def ensure_hd_png(ws: Workspace, page: str, attempt: str) -> Optional[Path]:
+    """out/page@2x.png, rasterized from out/page.pdf if an older build did not make it."""
+    out = ws.attempt_dir(page, attempt) / "out"
+    hd, pdf = out / HD_PNG, out / "page.pdf"
+    if hd.is_file() and (not pdf.is_file() or hd.stat().st_mtime >= pdf.stat().st_mtime - 0.001):
+        return hd
+    if not pdf.is_file():
+        return None
+    r = rnd.raster(pdf, hd, ws.width * 2)
+    if not r.get("png") or not hd.is_file():
+        raise DrafterError("cannot make %s for %s/%s: %s" % (HD_PNG, page, attempt, r.get("error")), 1)
+    return hd
 
 
 def read_build(ws: Workspace, page: str, attempt: str) -> Optional[dict]:

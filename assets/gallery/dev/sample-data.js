@@ -7,9 +7,11 @@
   var W = 1920, H = 1080;
   var PALETTE = ["#2f5bd3", "#1f7a4d", "#a86a00", "#8a3ffc", "#b42318", "#0e7490", "#4b5563"];
 
-  function svg(page, id, title, n) {
+  // scale 2 = the out/page@2x.png stand-in (files.image_hd): twice the pixel size and an "@2x" mark
+  function svg(page, id, title, n, scale) {
     var c = PALETTE[n % PALETTE.length];
-    var s = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + " " + H + '">' +
+    var k = scale || 1;
+    var s = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W * k + '" height="' + H * k + '" viewBox="0 0 ' + W + " " + H + '">' +
       '<rect width="100%" height="100%" fill="#fafafa"/>' +
       '<rect x="0" y="0" width="' + W + '" height="140" fill="' + c + '"/>' +
       '<text x="80" y="96" font-family="Helvetica, Arial, sans-serif" font-size="64" font-weight="700" fill="#fff">' + page + " · " + id + "</text>" +
@@ -18,6 +20,7 @@
       '<rect x="80" y="480" width="' + (500 + (n * 211) % 1000) + '" height="36" rx="6" fill="#dcdcde"/>' +
       '<rect x="80" y="600" width="760" height="360" rx="16" fill="none" stroke="' + c + '" stroke-width="8"/>' +
       '<circle cx="' + (1300 + (n * 53) % 300) + '" cy="760" r="' + (120 + (n * 17) % 100) + '" fill="' + c + '" opacity="0.25"/>' +
+      (k > 1 ? '<text x="' + (W - 80) + '" y="96" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="40" font-weight="700" fill="#fff">@2x</text>' : "") +
       "</svg>";
     return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(s);
   }
@@ -52,6 +55,8 @@
       files: {
         html: status === "pending" && !o.html ? null : html(page, o.id, o.title || o.id, n),
         image: built && status === "done" ? svg(page, o.id, o.title || o.id, n) : null,
+        // DESIGN §12.5: round 01 and earlier were "built before d1.1" and have no 2x PNG (tests the fallback)
+        image_hd: built && status === "done" && Number(m[1]) >= 2 ? svg(page, o.id, o.title || o.id, n, 2) : null,
         pdf: status === "done" ? base + "out/page.pdf" : null,
         report: o.report === false ? null : base + "REPORT.md"
       },

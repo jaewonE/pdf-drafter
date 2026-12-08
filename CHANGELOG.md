@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.0 — 2026-12-08
+
+- Setup asks two questions in order: gallery mode (live recommended; file mode is read-only), then round setup (drafts per round and the producer of each slot). Answers are saved (`gallery_mode`, `round_defaults`) and apply to later work unless the user asks otherwise.
+- `defaults` command and `round_defaults`; `round new` without `--slots` uses them, and stops with guidance when none are set. `--producer` per round; `meta.assigned_producer`.
+- Gallery: live/file mode badge next to the title; settings moved to the bottom of the sidebar (only the page list scrolls); Present and an Export split button (PDF, Zip of selected images, Zip of all versions) at the right end of the top bar; ↑/↓ in the viewer move between rounds (always to the round's first draft).
+- File mode: interactive buttons look disabled, explain themselves on hover and copy a sentence for the agent on click.
+- Live export opens a macOS save dialog each time (`POST /api/export`); CLI `export pdf` and `export zip [--all]`.
+- Sharper images: builds also write `page@2x.png`, used by the viewer, presentation mode and exports.
+- `serve` reuses a running server for the same workspace; `serve --status`, `serve --stop`, `GET /api/ping`. Gallery settings are stored per workspace; a tab whose server changed shows a warning.
+- "갤러리 열어줘" / "open the gallery" opens the live gallery.
+- README: setup example.
+
 ## 1.0.0 — 2026-12-08
 
 First public release.
