@@ -1,0 +1,19 @@
+{
+  "page": "s02",
+  "id": "r01-a",
+  "round": 1,
+  "slot": "a",
+  "variant": null,
+  "parent": null,
+  "refs": [],
+  "producer": {
+    "agent": "human",
+    "model": "",
+    "effort": ""
+  },
+  "title": "Four-step row",
+  "summary": "Numbered four-column row with accent rules: brief, drafts, review, select.",
+  "created": "2026-12-08T13:46:12+09:00",
+  "status": "done",
+  "exceptions": []
+}

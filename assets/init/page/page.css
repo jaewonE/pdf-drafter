@@ -1,0 +1,4 @@
+/* Styles for this attempt only. Override shared/styles here; never edit shared files. */
+.page {
+  padding: var(--space-5);
+}

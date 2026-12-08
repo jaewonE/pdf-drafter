@@ -1,0 +1,19 @@
+{
+  "page": "s01",
+  "id": "r01-a",
+  "round": 1,
+  "slot": "a",
+  "variant": null,
+  "parent": null,
+  "refs": [],
+  "producer": {
+    "agent": "human",
+    "model": "",
+    "effort": ""
+  },
+  "title": "Left bar cover",
+  "summary": "Large two-line title with an accent word and a one-line lead, vertically centered.",
+  "created": "2026-12-08T13:46:12+09:00",
+  "status": "done",
+  "exceptions": []
+}

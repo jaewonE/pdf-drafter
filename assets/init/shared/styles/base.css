@@ -1,0 +1,27 @@
+/* Base page frame. Owned by the workspace: edit freely. Load order: tokens.css → base.css → page.css */
+@page { size: {{width}}px {{height}}px; margin: 0; }
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: var(--page-w);
+  height: var(--page-h);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.page {
+  position: relative;
+  width: var(--page-w);
+  height: var(--page-h);
+  overflow: hidden;
+}
+
+:lang(ko) { word-break: keep-all; }
+
+img, svg { display: block; max-width: 100%; }

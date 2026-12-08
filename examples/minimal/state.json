@@ -1,0 +1,18 @@
+{
+  "format_version": 1,
+  "selections": {
+    "s01": {
+      "attempt": "r01-a",
+      "at": "2026-12-08T13:46:50+09:00",
+      "note": "example selection"
+    },
+    "s02": {
+      "attempt": "r01-b",
+      "at": "2026-12-08T13:46:50+09:00",
+      "note": ""
+    }
+  },
+  "superseded": {},
+  "feedback": [],
+  "history": []
+}

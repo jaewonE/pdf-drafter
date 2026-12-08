@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pdf-drafter</title>
+<link rel="stylesheet" href="gallery.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-row">
+    <h1><span class="brand">pdf-drafter</span><span class="ws-title" id="ws-title"></span></h1>
+    <span class="mode" id="mode"></span>
+    <div class="groups" id="groups" role="tablist" data-i18n-aria="top.groups"></div>
+    <div class="actions">
+      <span class="present-box" id="present-box">
+        <select id="deck" data-i18n-title="present.deck.title" data-i18n-aria="present.deck.title"></select>
+        <button type="button" id="present-btn" data-i18n="present.btn" data-i18n-title="present.title"></button>
+      </span>
+      <span class="act-label" data-i18n="top.size"></span>
+      <div class="seg" id="size" role="group" data-i18n-aria="top.size.title">
+        <button type="button" data-size="50">50%</button>
+        <button type="button" data-size="100">100%</button>
+        <button type="button" data-size="150">150%</button>
+        <button type="button" data-size="200">200%</button>
+      </div>
+      <span class="act-label" data-i18n="top.sort"></span>
+      <div class="seg" id="sort" role="group" data-i18n-aria="top.sort">
+        <button type="button" data-sort="desc" data-i18n="sort.desc" data-i18n-title="sort.desc.title"></button>
+        <button type="button" data-sort="asc" data-i18n="sort.asc" data-i18n-title="sort.asc.title"></button>
+      </div>
+      <div class="seg" id="lang" role="group" data-i18n-aria="top.lang.title">
+        <button type="button" data-lang="en">EN</button>
+        <button type="button" data-lang="ko">KO</button>
+      </div>
+    </div>
+  </div>
+  <div class="gen" id="gen"></div>
+</header>
+
+<div class="layout">
+  <aside id="nav" data-i18n-aria="nav.label"></aside>
+  <main id="page"></main>
+</div>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="m-title">
+    <div class="modal-head">
+      <button type="button" class="nav-btn" id="m-prev" data-i18n-title="viewer.prev">←</button>
+      <div class="m-info">
+        <div class="m-title" id="m-title"></div>
+        <div class="m-sub" id="m-sub"></div>
+        <div class="m-rel" id="m-rel"></div>
+      </div>
+      <button type="button" class="nav-btn" id="m-next" data-i18n-title="viewer.next">→</button>
+      <div class="tabs" id="m-tabs" role="tablist" data-i18n-aria="viewer.tabs">
+        <button type="button" data-view="html">HTML</button>
+        <button type="button" data-view="image">IMAGE</button>
+        <button type="button" data-view="report">REPORT</button>
+      </div>
+      <a id="m-pdf" target="_blank" rel="noopener" data-i18n="viewer.openPdf"></a>
+      <button type="button" class="close-btn" data-close data-i18n-title="viewer.close">✕</button>
+    </div>
+    <div class="modal-body" id="m-body"></div>
+    <div class="modal-foot" id="m-foot"></div>
+  </div>
+</div>
+
+<div class="dlg" id="dlg" hidden>
+  <div class="dlg-backdrop" data-dlg-cancel></div>
+  <form class="dlg-panel" id="dlg-form" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+    <div class="dlg-title" id="dlg-title"></div>
+    <label class="dlg-label" id="dlg-label" for="dlg-text"></label>
+    <textarea id="dlg-text" rows="4"></textarea>
+    <div class="dlg-btns">
+      <button type="button" id="dlg-cancel" data-dlg-cancel></button>
+      <button type="submit" class="primary" id="dlg-ok"></button>
+    </div>
+  </form>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="i18n.js"></script>
+<script src="data.js"></script>
+<script src="gallery.js"></script>
+<script src="present.js"></script>
+</body>
+</html>

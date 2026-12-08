@@ -1,0 +1,22 @@
+{
+  "format_version": 1,
+  "title": "",
+  "size": {"width": 1920, "height": 1080},
+  "lang": "en",
+  "groups": {"s": "Slides"},
+  "exclude": [],
+  "read_files": ["rules/README.md"],
+  "checks": {
+    "overflow": true,
+    "single_page": true,
+    "min_font_px": 16,
+    "type3_fonts": true,
+    "external_requests": true,
+    "blur_effects": "warn",
+    "gradient_alpha": "error"
+  },
+  "visual_review": "user",
+  "decks": {
+    "main": {"title": "", "pages": [], "output": "deck.pdf"}
+  }
+}

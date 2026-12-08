@@ -1,0 +1,550 @@
+"""Command line: python3 <skill>/scripts/drafter.py <command> ... (DESIGN §5).
+
+Every command prints human-readable output, or one JSON object with --json.
+Exit codes: 0 ok, 1 checks/operation failed, 2 usage or environment error.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Callable, List, Optional, Tuple
+
+from . import TOOL_VERSION
+from . import state as st_mod
+from .util import EXIT_CHECK, EXIT_OK, EXIT_USAGE, DrafterError, human_bytes
+from .workspace import Workspace
+
+Result = Tuple[dict, List[str], int]
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:  # usage errors -> exit 2 with our format
+        raise DrafterError("%s\n(see: %s --help)" % (message, self.prog))
+
+
+def _ws(args) -> Workspace:
+    start = Path(args.workspace).expanduser() if getattr(args, "workspace", None) else None
+    return Workspace.load(start)
+
+
+def _log(args) -> Callable[[str], None]:
+    if getattr(args, "json", False):
+        return lambda s: print(s, file=sys.stderr, flush=True)
+    return lambda s: print(s, flush=True)
+
+
+# ---------- commands ----------
+
+def cmd_doctor(args) -> Result:
+    from .doctor import doctor
+    r = doctor(compile_helper=not args.no_compile)
+    lines = []
+    for c in r["checks"]:
+        mark = "ok  " if c["ok"] else ("FAIL" if c["required"] else "warn")
+        lines.append("%s %-34s %s" % (mark, c["name"], c["detail"]))
+        if c["fix"]:
+            lines.append("     → %s" % c["fix"])
+    lines.append("helper cache: %s" % r["cache"])
+    lines.append("all requirements met" if r["ok"] else "requirements missing (see above)")
+    return r, lines, EXIT_OK if r["ok"] else EXIT_USAGE
+
+
+def cmd_init(args) -> Result:
+    from .rounds import init_workspace
+    target = Path(args.dir).expanduser() if args.dir else Path.cwd()
+    r = init_workspace(target, args.size, args.title, args.lang)
+    lines = ["created workspace %s (%dx%d px, lang %s)" % (r["root"], r["size"]["width"], r["size"]["height"], r["lang"])]
+    lines += ["  " + c for c in r["created"]]
+    lines.append("next: write shared/styles and rules/, then `page add <id> \"<title>\"`")
+    return r, lines, EXIT_OK
+
+
+def cmd_page(args) -> Result:
+    from .rounds import page_add, page_list
+    ws = _ws(args)
+    if args.page_cmd == "add":
+        r = page_add(ws, args.id, args.title)
+        lines = ["created page %s \"%s\"" % (r["page"], r["title"]), "  brief: %s" % r["brief"]]
+        lines += ["  note: " + n for n in r["notes"]]
+        return r, lines, EXIT_OK
+    pages = page_list(ws)
+    lines = []
+    for p in pages:
+        lines.append("%-5s %-32s %3d attempts  last r%s  %s%s%s" % (
+            p["page"], (p["title"] or "")[:32], p["attempts"],
+            "%02d" % p["last_round"] if p["last_round"] is not None else "--",
+            ("✓ " + p["selected"]) if p["selected"] else "  -",
+            ("  ● %d open feedback" % p["open_feedback"]) if p["open_feedback"] else "",
+            "  (excluded)" if p["excluded"] else ""))
+    if not pages:
+        lines.append("no pages yet (page add <id> \"<title>\")")
+    return {"pages": pages}, lines, EXIT_OK
+
+
+def cmd_round(args) -> Result:
+    from .rounds import round_new, round_variant
+    ws = _ws(args)
+    if args.variant or args.source:
+        if not (args.variant and args.source):
+            raise DrafterError("--variant and --from go together")
+        if args.parent or args.ref or args.round is not None:
+            raise DrafterError("--variant cannot be combined with --parent, --ref or --round")
+        r = round_variant(ws, args.page, args.variant, args.source)
+        lines = ["created variant %s/%s from %s" % (r["page"], r["attempt"], r["from"]),
+                 "  %s" % r["dir"], "  prompt: %s/PROMPT.md" % r["dir"]]
+        return r, lines, EXIT_OK
+    r = round_new(ws, args.page, args.slots, args.parent, args.ref or [], args.round)
+    lines = ["round %d for %s: %s" % (r["round"], r["page"], ", ".join(r["attempts"]))]
+    lines.append("  base: %s%s" % (r["parent"] or "none (blank skeleton)",
+                                    ("; refs: " + ", ".join(r["refs"])) if r["refs"] else ""))
+    lines.append("  BRIEF.md: Round %d section %s" % (r["round"], r["brief"]))
+    if r["feedback_applied"]:
+        lines.append("  open feedback moved into the brief: %s" % ", ".join(r["feedback_applied"]))
+    for d in r["dirs"]:
+        lines.append("  %s/PROMPT.md" % d)
+    lines.append("next: fill the Round %d section of BRIEF.md, then hand each PROMPT.md to a producer" % r["round"])
+    return r, lines, EXIT_OK
+
+
+def cmd_prompt(args) -> Result:
+    from .rounds import prompt_text
+    ws = _ws(args)
+    text = prompt_text(ws, args.page, args.attempt)
+    return {"page": args.page, "attempt": args.attempt, "prompt": text}, [text.rstrip("\n")], EXIT_OK
+
+
+def _build_targets(args) -> Tuple[Workspace, List[Tuple[str, str]], List[str]]:
+    from .ids import split_page_attempt
+    notes: List[str] = []
+    modes = sum(bool(x) for x in (args.target, args.page, args.selected, args.all))
+    if modes != 1:
+        raise DrafterError("build needs exactly one of: <attempt path | page/attempt>, --page P, --selected, --all")
+    if args.target:
+        pa = split_page_attempt(args.target)
+        p = Path(args.target).expanduser()
+        if p.exists():
+            ws = Workspace.load(p)
+            pa = ws.resolve_attempt_path(p)
+        elif pa:
+            ws = _ws(args)
+        else:
+            raise DrafterError("%r is neither an attempt folder nor <page>/<attempt>" % args.target)
+        ws.require_attempt(*pa)
+        if pa[0] in ws.exclude:
+            notes.append("%s is excluded in drafter.json (built anyway)" % pa[0])
+        return ws, [pa], notes
+    ws = _ws(args)
+    if args.page:
+        ws.require_page(args.page)
+        ids = ws.attempt_ids(args.page)
+        if not ids:
+            raise DrafterError("page %s has no attempts" % args.page)
+        return ws, [(args.page, a) for a in ids], notes
+    st = st_mod.load(ws.root)
+    targets = []
+    for p in ws.page_ids(include_excluded=False):
+        if args.selected:
+            a = st_mod.selected(st, p)
+            if a and ws.attempt_dir(p, a).is_dir():
+                targets.append((p, a))
+        else:
+            targets += [(p, a) for a in ws.attempt_ids(p)]
+    if not targets:
+        raise DrafterError("nothing to build")
+    return ws, targets, notes
+
+
+def cmd_build(args) -> Result:
+    from .build import build_attempt, summary_lines
+    from .gallery import refresh_quiet
+    ws, targets, notes = _build_targets(args)
+    log = _log(args)
+    results, lines = [], []
+    for n in notes:
+        lines.append("note: " + n)
+    for page, attempt in targets:
+        r = build_attempt(ws, page, attempt)
+        results.append(r)
+        if len(targets) > 1 and not args.json:
+            for ln in summary_lines(r):
+                log(ln)
+        else:
+            lines += summary_lines(r)
+    if not args.no_gallery:
+        w = refresh_quiet(ws)
+        if w:
+            lines.append("warn: " + w)
+    failed = [r for r in results if not r["ok"]]
+    if len(targets) > 1:
+        lines.append("built %d attempts: %d ok, %d failed%s" % (
+            len(results), len(results) - len(failed), len(failed),
+            (" (" + ", ".join("%s/%s" % (r["page"], r["attempt"]) for r in failed) + ")") if failed else ""))
+    data = {"results": results, "failed": len(failed)} if len(results) > 1 else results[0]
+    return data, lines, EXIT_CHECK if failed else EXIT_OK
+
+
+def cmd_status(args) -> Result:
+    from .build import read_build
+    from .rounds import page_list
+    ws = _ws(args)
+    st = st_mod.load(ws.root)
+    if not args.page:
+        pages = page_list(ws)
+        lines = ["%s — %d pages, %dx%d px" % (ws.title, len(pages), ws.width, ws.height)]
+        for p in pages:
+            lines.append("  %-5s %-28s r%s  %2d attempts  %s%s" % (
+                p["page"], (p["title"] or "")[:28],
+                "%02d" % p["last_round"] if p["last_round"] is not None else "--", p["attempts"],
+                ("✓ " + p["selected"]) if p["selected"] else "not selected",
+                ("  ● %d open feedback" % p["open_feedback"]) if p["open_feedback"] else ""))
+        unselected = [p["page"] for p in pages if not p["selected"] and not p["excluded"]]
+        if unselected:
+            lines.append("not selected: %s" % ", ".join(unselected))
+        return {"title": ws.title, "pages": pages, "unselected": unselected}, lines, EXIT_OK
+    page = args.page
+    ws.require_page(page)
+    sel = st_mod.selected(st, page)
+    attempts = []
+    lines = ["%s %s" % (page, ws.page_title(page))]
+    if sel:
+        note = (st["selections"][page] or {}).get("note")
+        lines.append("  selected: %s%s" % (sel, (" — " + note) if note else ""))
+    cur_round = None
+    for a in ws.attempt_ids(page):
+        meta, err = ws.read_meta(page, a)
+        b = read_build(ws, page, a)
+        prod = meta.get("producer") or {}
+        item = {"id": a, "status": meta.get("status") or ("error" if err else "?"), "title": meta.get("title") or "",
+                "summary": meta.get("summary") or "", "parent": meta.get("parent"),
+                "producer": prod, "build": None if not b else {"ok": b.get("ok"), "errors": b.get("errors"),
+                                                              "warnings": b.get("warnings"),
+                                                              "bytes": (b.get("pdf") or {}).get("bytes")},
+                "report": (ws.attempt_dir(page, a) / "REPORT.md").is_file()}
+        attempts.append(item)
+        r = int(a[1:3])
+        if r != cur_round:
+            cur_round = r
+            lines.append("  round %d" % r)
+        if b:
+            res = "build ok" if b.get("ok") else "build FAILED: " + ", ".join(b.get("errors") or [])
+            if b.get("warnings"):
+                res += " (warn: %s)" % ", ".join(b["warnings"])
+        else:
+            res = "not built"
+        missing = [k for k, v in (("title", item["title"]), ("summary", item["summary"]), ("REPORT.md", item["report"])) if not v]
+        who = " ".join(x for x in (prod.get("agent"), prod.get("model")) if x)
+        lines.append("    %s%-12s %-8s %s%s%s" % ("✓ " if a == sel else "  ", a, item["status"], res,
+                                                 ("  · " + who) if who else "",
+                                                 ("  · missing " + ", ".join(missing)) if missing else ""))
+        if item["title"]:
+            lines.append("        %s" % item["title"])
+    fb = st_mod.open_feedback(st, page)
+    for f in fb:
+        lines.append("  ● %s on %s: %s" % (f["id"], f["attempt"], f["text"]))
+    return {"page": page, "selected": sel, "attempts": attempts, "open_feedback": fb,
+            "superseded": st["superseded"].get(page, [])}, lines, EXIT_OK
+
+
+def cmd_select(args) -> Result:
+    from .actions import do_select
+    r = do_select(_ws(args), args.page, args.attempt, args.note)
+    lines = ["selected %s/%s" % (r["page"], r["attempt"])]
+    if r["superseded"]:
+        lines.append("  previous selection %s is now superseded" % r["superseded"])
+    lines += ["  warn: " + w for w in r["warnings"]]
+    return r, lines, EXIT_OK
+
+
+def cmd_unselect(args) -> Result:
+    from .actions import do_unselect
+    r = do_unselect(_ws(args), args.page)
+    return r, ["unselected %s (was %s)" % (r["page"], r["unselected"])], EXIT_OK
+
+
+def cmd_feedback(args) -> Result:
+    from .actions import do_feedback_add, do_feedback_dismiss
+    ws = _ws(args)
+    if args.fb_cmd == "add":
+        r = do_feedback_add(ws, args.page, args.attempt, args.text)
+        f = r["feedback"]
+        return r, ["added feedback %s on %s/%s" % (f["id"], f["page"], f["attempt"])], EXIT_OK
+    if args.fb_cmd == "dismiss":
+        r = do_feedback_dismiss(ws, args.id)
+        return r, ["dismissed %s" % args.id], EXIT_OK
+    st = st_mod.load(ws.root)
+    items = [f for f in st["feedback"] if (not args.open or f.get("status") == "open")
+             and (not args.page or f.get("page") == args.page)]
+    lines = ["%s  %-9s %s/%s  %s%s" % (f["id"], f.get("status"), f.get("page"), f.get("attempt"), f.get("text"),
+                                       ("  (applied in %s)" % f["applied_in"]) if f.get("applied_in") else "")
+             for f in items] or ["no feedback"]
+    return {"feedback": items}, lines, EXIT_OK
+
+
+def cmd_inplace(args) -> Result:
+    from .history import inplace
+    r = inplace(_ws(args), args.page, args.attempt, args.reason)
+    return r, ["snapshot saved: %s" % r["snapshot"],
+               "you may now edit %s/%s in place; rebuild afterwards" % (r["page"], r["attempt"])], EXIT_OK
+
+
+def cmd_history(args) -> Result:
+    from .history import list_history, restore
+    ws = _ws(args)
+    if args.restore:
+        r = restore(ws, args.page, args.attempt, args.restore)
+        return r, ["restored %s/%s to %s" % (r["page"], r["attempt"], r["restored"]),
+                   "  current state saved first: %s" % r["saved_current_as"],
+                   "  rebuild to refresh out/: build %s/%s" % (r["page"], r["attempt"])], EXIT_OK
+    items = list_history(ws, args.page, args.attempt)
+    lines = ["%s  %s  %s" % (h["stamp"], h.get("at") or "", h.get("reason") or "") for h in items] or ["no history"]
+    return {"page": args.page, "attempt": args.attempt, "history": items}, lines, EXIT_OK
+
+
+def cmd_deck(args) -> Result:
+    from .deck import deck_build
+    from .gallery import refresh_quiet
+    ws = _ws(args)
+    if args.deck_cmd == "list":
+        st = st_mod.load(ws.root)
+        decks = []
+        lines = []
+        for name, d in ws.decks.items():
+            pages = list(d.get("pages") or [])
+            missing = [p for p in pages if not st_mod.selected(st, p)]
+            decks.append({"name": name, "title": d.get("title"), "pages": pages, "output": d.get("output"),
+                          "unselected": missing})
+            lines.append("%s: %s → decks/%s/%s%s" % (name, " ".join(pages) or "(no pages)", name, d.get("output"),
+                                                      ("  (not selected: %s)" % ", ".join(missing)) if missing else ""))
+        return {"decks": decks}, lines or ["no decks"], EXIT_OK
+    copy_to = Path(args.copy_to) if args.copy_to else None
+    r = deck_build(ws, args.name, args.compress, copy_to, args.allow_unselected, args.quality, args.dpi, log=_log(args))
+    lines = ["deck %s: %d pages → %s (%s)" % (r["deck"], r["pdf_pages"] or 0, r["output"], human_bytes(r["bytes"]))]
+    lines.append("  " + " ".join("%s:%s" % (p["page"], p["attempt"]) for p in r["pages"]))
+    if r["compressed"]:
+        c = r["compressed"]
+        lines.append("  compressed %s → %s (quality %.2f, %d dpi)" % (
+            human_bytes(c["before_bytes"]), human_bytes(c["after_bytes"]), c["quality"], c["dpi"]))
+    if r["archived"]:
+        lines.append("  previous deck archived: %s" % r["archived"])
+    if r["copied_to"]:
+        lines.append("  copied to %s" % r["copied_to"])
+    lines += ["  warn: " + w for w in r["warnings"]]
+    refresh_quiet(ws)
+    return r, lines, EXIT_OK
+
+
+def cmd_export(args) -> Result:
+    from .export import export
+    ws = _ws(args)
+    r = export(ws, args.kind, args.target, args.selected, Path(args.out), log=_log(args))
+    lines = ["exported %d %s file(s) to %s" % (len(r["files"]), args.kind, r["out"])]
+    lines += ["  " + f for f in r["files"]] + ["  warn: " + w for w in r["warnings"]]
+    return r, lines, EXIT_OK
+
+
+def cmd_gallery(args) -> Result:
+    from .gallery import write_gallery
+    ws = _ws(args)
+    r = write_gallery(ws)
+    lines = ["gallery: %s" % r["index"], "  %d pages, %d attempts (data: %s)" % (r["pages"], r["attempts"], r["data"])]
+    if not r["ui"]:
+        lines.append("  warn: gallery UI files are missing from the skill (assets/gallery/index.html)")
+    if args.open:
+        import subprocess
+        subprocess.run(["open", r["index"]], check=False)
+    return r, lines, EXIT_OK
+
+
+def cmd_serve(args) -> Result:
+    from .serve import serve
+    ws = _ws(args)
+    code = serve(ws, args.port, args.open, log=_log(args))
+    return {"stopped": True}, [], code
+
+
+def cmd_migrate(args) -> Result:
+    from .doctor import migrate
+    start = Path(args.workspace).expanduser() if args.workspace else Path.cwd()
+    r = migrate(start)
+    if not r["changed"]:
+        return r, ["workspace is already at format_version %d" % r["to"]], EXIT_OK
+    return r, ["migrated to format_version %d (backup: %s)" % (r["to"], r["backup"])], EXIT_OK
+
+
+# ---------- parser ----------
+
+def make_parser() -> argparse.ArgumentParser:
+    p = _Parser(prog="drafter.py", description="pdf-drafter %s — draft fixed-size pages as HTML, review, merge to PDF"
+                % TOOL_VERSION)
+    p.add_argument("--version", action="version", version="pdf-drafter %s" % TOOL_VERSION)
+    sub = p.add_subparsers(dest="cmd", metavar="<command>", parser_class=_Parser)
+
+    s = sub.add_parser("doctor", help="check requirements and compile the WebKit helper")
+    s.add_argument("--no-compile", action="store_true", help="skip compiling the Swift helper")
+    s.set_defaults(fn=cmd_doctor, needs_ws=False)
+
+    s = sub.add_parser("init", help="create a workspace in the current folder")
+    s.add_argument("--size", default="16:9", help="16:9 | a4 | a4-landscape | letter | WxH (CSS px)")
+    s.add_argument("--title")
+    s.add_argument("--lang", default="en", choices=["en", "ko"])
+    s.add_argument("--dir", help="create the workspace here instead of the current folder")
+    s.set_defaults(fn=cmd_init)
+
+    s = sub.add_parser("page", help="add or list pages")
+    ps = s.add_subparsers(dest="page_cmd", metavar="add|list", parser_class=_Parser)
+    a = ps.add_parser("add", help="create pages/<id>/ with BRIEF.md")
+    a.add_argument("id")
+    a.add_argument("title")
+    ps.add_parser("list", help="list pages")
+    s.set_defaults(fn=cmd_page)
+
+    s = sub.add_parser("round", help="start a round of slots, or a variant")
+    rs = s.add_subparsers(dest="round_cmd", metavar="new", parser_class=_Parser)
+    a = rs.add_parser("new", help="round new <page> --slots N [--parent ID] [--ref ID ...] | --variant NAME --from ID")
+    a.add_argument("page")
+    a.add_argument("--slots", type=int, default=3)
+    a.add_argument("--parent")
+    a.add_argument("--ref", nargs="+", action="extend")
+    a.add_argument("--round", type=int, help="add slots to this round number instead of starting the next one")
+    a.add_argument("--variant")
+    a.add_argument("--from", dest="source")
+    s.set_defaults(fn=cmd_round)
+
+    s = sub.add_parser("prompt", help="print the slot instructions (PROMPT.md)")
+    s.add_argument("page")
+    s.add_argument("attempt")
+    s.set_defaults(fn=cmd_prompt)
+
+    s = sub.add_parser("build", help="render, check and rasterize attempts")
+    s.add_argument("target", nargs="?", help="attempt folder or <page>/<attempt>")
+    s.add_argument("--page")
+    s.add_argument("--selected", action="store_true")
+    s.add_argument("--all", action="store_true")
+    s.add_argument("--no-gallery", action="store_true", help="do not refresh _gallery/data.js")
+    s.set_defaults(fn=cmd_build)
+
+    s = sub.add_parser("status", help="rounds, attempts, selections and open feedback")
+    s.add_argument("page", nargs="?")
+    s.set_defaults(fn=cmd_status)
+
+    s = sub.add_parser("select", help="record the selected attempt of a page")
+    s.add_argument("page")
+    s.add_argument("attempt")
+    s.add_argument("--note")
+    s.set_defaults(fn=cmd_select)
+
+    s = sub.add_parser("unselect", help="remove a page's selection")
+    s.add_argument("page")
+    s.set_defaults(fn=cmd_unselect)
+
+    s = sub.add_parser("feedback", help="feedback notes: add | list | dismiss")
+    fs = s.add_subparsers(dest="fb_cmd", metavar="add|list|dismiss", parser_class=_Parser)
+    a = fs.add_parser("add")
+    a.add_argument("page")
+    a.add_argument("attempt")
+    a.add_argument("text")
+    a = fs.add_parser("list")
+    a.add_argument("--open", action="store_true")
+    a.add_argument("--page")
+    a = fs.add_parser("dismiss")
+    a.add_argument("id")
+    s.set_defaults(fn=cmd_feedback)
+
+    s = sub.add_parser("inplace", help="snapshot an attempt before an explicit in-place edit")
+    s.add_argument("page")
+    s.add_argument("attempt")
+    s.add_argument("--reason", required=True, help="the user's instruction, verbatim")
+    s.set_defaults(fn=cmd_inplace)
+
+    s = sub.add_parser("history", help="list or restore in-place snapshots")
+    s.add_argument("page")
+    s.add_argument("attempt")
+    s.add_argument("--restore", metavar="STAMP")
+    s.set_defaults(fn=cmd_history)
+
+    s = sub.add_parser("deck", help="deck build [name] | deck list")
+    ds = s.add_subparsers(dest="deck_cmd", metavar="build|list", parser_class=_Parser)
+    a = ds.add_parser("build")
+    a.add_argument("name", nargs="?")
+    a.add_argument("--compress", action="store_true")
+    a.add_argument("--quality", type=float, default=0.7, help="JPEG quality for --compress (0-1, default 0.7)")
+    a.add_argument("--dpi", type=int, default=144, help="image resolution for --compress (default 144)")
+    a.add_argument("--copy-to", metavar="DIR")
+    a.add_argument("--allow-unselected", action="store_true")
+    ds.add_parser("list")
+    s.set_defaults(fn=cmd_deck)
+
+    s = sub.add_parser("export", help="export png|html <page/attempt | --selected> --out DIR")
+    s.add_argument("kind", choices=["png", "html"])
+    s.add_argument("target", nargs="?")
+    s.add_argument("--selected", action="store_true")
+    s.add_argument("--out", required=True)
+    s.set_defaults(fn=cmd_export)
+
+    s = sub.add_parser("gallery", help="regenerate _gallery/ and print its path")
+    s.add_argument("--open", action="store_true", help="open it in the default browser")
+    s.set_defaults(fn=cmd_gallery)
+
+    s = sub.add_parser("serve", help="live gallery on 127.0.0.1 with select/feedback buttons")
+    s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--open", action="store_true")
+    s.set_defaults(fn=cmd_serve)
+
+    s = sub.add_parser("migrate", help="upgrade the workspace format (backs up first)")
+    s.set_defaults(fn=cmd_migrate)
+    return p
+
+
+def _strip_global(argv: List[str]) -> Tuple[List[str], bool, Optional[str]]:
+    out, as_json, ws = [], False, None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--json":
+            as_json = True
+        elif a == "--workspace" and i + 1 < len(argv):
+            ws = argv[i + 1]
+            i += 1
+        elif a.startswith("--workspace="):
+            ws = a.split("=", 1)[1]
+        else:
+            out.append(a)
+        i += 1
+    return out, as_json, ws
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    rest, as_json, ws = _strip_global(raw)
+    parser = make_parser()
+    try:
+        args = parser.parse_args(rest)
+        args.json = as_json
+        args.workspace = ws
+        if not getattr(args, "fn", None):
+            parser.print_help()
+            return EXIT_USAGE
+        for sub_attr, name in (("page_cmd", "page"), ("round_cmd", "round"), ("fb_cmd", "feedback"), ("deck_cmd", "deck")):
+            if args.cmd == name and not getattr(args, sub_attr, None):
+                raise DrafterError("`%s` needs a subcommand (see: drafter.py %s --help)" % (name, name))
+        data, lines, code = args.fn(args)
+    except DrafterError as e:
+        if as_json:
+            out = {"ok": False, "error": e.message}
+            out.update(e.data)
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+        else:
+            print("error: %s" % e.message, file=sys.stderr)
+        return e.code
+    except KeyboardInterrupt:
+        return 130
+    if as_json:
+        out = {"ok": code == EXIT_OK}
+        out.update(data)
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+    else:
+        for ln in lines:
+            print(ln)
+    return code

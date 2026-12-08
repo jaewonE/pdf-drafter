@@ -1,0 +1,270 @@
+"""Workspace discovery, drafter.json, pages, attempts and meta.json (DESIGN §4)."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from . import FORMAT_VERSION
+from .ids import attempt_sort_key, is_page_id, page_group, parse_attempt
+from .util import DrafterError, read_json, write_json_atomic
+
+CONFIG = "drafter.json"
+STATE = "state.json"
+
+SIZE_PRESETS = {
+    "16:9": (1920, 1080),
+    "a4": (794, 1123),
+    "a4-landscape": (1123, 794),
+    "letter": (816, 1056),
+}
+
+DEFAULT_CHECKS = {
+    "overflow": True,
+    "single_page": True,
+    "min_font_px": 16,
+    "type3_fonts": True,
+    "external_requests": True,
+    "blur_effects": "warn",
+    "gradient_alpha": "error",
+}
+
+LEVEL_CHECKS = ("blur_effects", "gradient_alpha")  # "error" | "warn" | "off"
+
+META_STATUSES = ("pending", "done", "failed")
+
+
+def parse_size(s: str) -> Tuple[int, int]:
+    key = (s or "").strip().lower()
+    if key in SIZE_PRESETS:
+        return SIZE_PRESETS[key]
+    m = re.match(r"^(\d{2,5})\s*[x×]\s*(\d{2,5})$", key)
+    if not m:
+        raise DrafterError("unknown size %r (use 16:9, a4, a4-landscape, letter or WxH in CSS px)" % s)
+    return int(m.group(1)), int(m.group(2))
+
+
+def find_root(start: Optional[Path] = None) -> Optional[Path]:
+    cur = (start or Path.cwd()).resolve()
+    if cur.is_file():
+        cur = cur.parent
+    for d in [cur] + list(cur.parents):
+        if (d / CONFIG).is_file():
+            return d
+    return None
+
+
+class Workspace:
+    def __init__(self, root: Path, config: dict):
+        self.root = root
+        self.config = config
+
+    # ---------- loading ----------
+    @classmethod
+    def load(cls, start: Optional[Path] = None, check_version: bool = True) -> "Workspace":
+        root = find_root(start)
+        if root is None:
+            where = start or Path.cwd()
+            raise DrafterError("no drafter.json found in %s or its parents (run `init` first)" % where)
+        try:
+            config = read_json(root / CONFIG)
+        except json.JSONDecodeError as e:
+            raise DrafterError("drafter.json is not valid JSON: %s" % e)
+        ws = cls(root, config)
+        if check_version:
+            ws.check_version()
+        ws.validate_config()
+        return ws
+
+    def check_version(self) -> None:
+        v = self.config.get("format_version")
+        if v != FORMAT_VERSION:
+            if isinstance(v, int) and v > FORMAT_VERSION:
+                raise DrafterError("workspace format_version %s is newer than this tool (%d); update pdf-drafter"
+                                   % (v, FORMAT_VERSION))
+            raise DrafterError("workspace format_version %r is not %d; run `migrate`" % (v, FORMAT_VERSION))
+
+    def validate_config(self) -> None:
+        c = self.config
+        size = c.get("size")
+        if not (isinstance(size, dict) and isinstance(size.get("width"), int) and isinstance(size.get("height"), int)
+                and size["width"] > 0 and size["height"] > 0):
+            raise DrafterError("drafter.json: size must be {\"width\": int, \"height\": int}")
+        if not isinstance(c.get("groups", {}), dict):
+            raise DrafterError("drafter.json: groups must be an object")
+        if not isinstance(c.get("decks", {}), dict):
+            raise DrafterError("drafter.json: decks must be an object")
+        for name in LEVEL_CHECKS:
+            if self.checks.get(name) not in ("error", "warn", "off"):
+                raise DrafterError("drafter.json: checks.%s must be \"error\", \"warn\" or \"off\"" % name)
+        if c.get("visual_review", "user") not in ("user", "agent"):
+            raise DrafterError("drafter.json: visual_review must be \"user\" or \"agent\"")
+
+    def save_config(self) -> None:
+        write_json_atomic(self.root / CONFIG, self.config)
+
+    # ---------- config accessors ----------
+    @property
+    def width(self) -> int:
+        return int(self.config["size"]["width"])
+
+    @property
+    def height(self) -> int:
+        return int(self.config["size"]["height"])
+
+    @property
+    def title(self) -> str:
+        return str(self.config.get("title") or self.root.name)
+
+    @property
+    def lang(self) -> str:
+        return str(self.config.get("lang") or "en")
+
+    @property
+    def groups(self) -> Dict[str, str]:
+        return dict(self.config.get("groups") or {})
+
+    @property
+    def exclude(self) -> List[str]:
+        return list(self.config.get("exclude") or [])
+
+    @property
+    def read_files(self) -> List[str]:
+        return list(self.config.get("read_files") or [])
+
+    @property
+    def checks(self) -> dict:
+        merged = dict(DEFAULT_CHECKS)
+        merged.update(self.config.get("checks") or {})
+        return merged
+
+    @property
+    def visual_review(self) -> str:
+        return str(self.config.get("visual_review") or "user")
+
+    @property
+    def decks(self) -> Dict[str, dict]:
+        return dict(self.config.get("decks") or {})
+
+    # ---------- paths ----------
+    @property
+    def pages_dir(self) -> Path:
+        return self.root / "pages"
+
+    @property
+    def gallery_dir(self) -> Path:
+        return self.root / "_gallery"
+
+    def page_dir(self, page: str) -> Path:
+        return self.pages_dir / page
+
+    def attempts_dir(self, page: str) -> Path:
+        return self.page_dir(page) / "attempts"
+
+    def attempt_dir(self, page: str, attempt: str) -> Path:
+        return self.attempts_dir(page) / attempt
+
+    # ---------- discovery ----------
+    def page_ids(self, include_excluded: bool = True) -> List[str]:
+        if not self.pages_dir.is_dir():
+            return []
+        ids = [d.name for d in self.pages_dir.iterdir() if d.is_dir() and is_page_id(d.name)]
+        ids.sort(key=lambda p: (self._group_order(page_group(p)), p))
+        if not include_excluded:
+            ids = [p for p in ids if p not in self.exclude]
+        return ids
+
+    def _group_order(self, g: str) -> int:
+        keys = list(self.groups.keys())
+        return keys.index(g) if g in keys else len(keys)
+
+    def require_page(self, page: str) -> Path:
+        if not is_page_id(page):
+            raise DrafterError("invalid page ID %r (expected letters + two digits, e.g. s01)" % page)
+        d = self.page_dir(page)
+        if not d.is_dir():
+            raise DrafterError("page %s does not exist (run `page add %s \"<title>\"`)" % (page, page))
+        return d
+
+    def attempt_ids(self, page: str) -> List[str]:
+        d = self.attempts_dir(page)
+        if not d.is_dir():
+            return []
+        ids = [a.name for a in d.iterdir() if a.is_dir() and parse_attempt(a.name)]
+        ids.sort(key=attempt_sort_key)
+        return ids
+
+    def require_attempt(self, page: str, attempt: str) -> Path:
+        self.require_page(page)
+        if not parse_attempt(attempt):
+            raise DrafterError("invalid attempt ID %r (expected rNN-x or rNN-x-variant)" % attempt)
+        d = self.attempt_dir(page, attempt)
+        if not d.is_dir():
+            raise DrafterError("attempt %s/%s does not exist" % (page, attempt))
+        return d
+
+    def resolve_attempt_path(self, path: Path) -> Tuple[str, str]:
+        """Map an attempt folder path to (page, attempt)."""
+        p = path.resolve()
+        try:
+            rel = p.relative_to(self.pages_dir.resolve())
+        except ValueError:
+            raise DrafterError("%s is not inside %s" % (path, self.pages_dir))
+        parts = rel.parts
+        if len(parts) < 3 or parts[1] != "attempts" or not parse_attempt(parts[2]) or len(parts) > 3:
+            raise DrafterError("%s is not an attempt folder (pages/<page>/attempts/<attempt>)" % path)
+        return parts[0], parts[2]
+
+    def page_title(self, page: str) -> str:
+        from .brief import brief_title
+        return brief_title(self.page_dir(page) / "BRIEF.md", page) or ""
+
+    # ---------- meta ----------
+    def read_meta(self, page: str, attempt: str) -> Tuple[dict, Optional[str]]:
+        path = self.attempt_dir(page, attempt) / "meta.json"
+        if not path.is_file():
+            return {}, "meta.json missing"
+        try:
+            data = read_json(path)
+        except (json.JSONDecodeError, OSError) as e:
+            return {}, "meta.json unreadable: %s" % e
+        if not isinstance(data, dict):
+            return {}, "meta.json is not an object"
+        return data, None
+
+    def write_meta(self, page: str, attempt: str, meta: dict) -> None:
+        write_json_atomic(self.attempt_dir(page, attempt) / "meta.json", meta)
+
+
+def validate_meta(meta: dict, page: str, attempt: str) -> List[str]:
+    """Return a list of problems (empty = valid). DESIGN §4.4."""
+    probs = []
+    pa = parse_attempt(attempt)
+    expect = {"page": page, "id": attempt}
+    for k, v in expect.items():
+        if meta.get(k) != v:
+            probs.append("%s should be %r (found %r)" % (k, v, meta.get(k)))
+    if pa:
+        if meta.get("round") != pa.round:
+            probs.append("round should be %d" % pa.round)
+        if meta.get("slot") != pa.slot:
+            probs.append("slot should be %r" % pa.slot)
+        if meta.get("variant") != pa.variant:
+            probs.append("variant should be %r" % pa.variant)
+    for k in ("title", "summary", "created"):
+        if not isinstance(meta.get(k, ""), str):
+            probs.append("%s must be a string" % k)
+    prod = meta.get("producer", {})
+    if not isinstance(prod, dict) or any(not isinstance(prod.get(k, ""), str) for k in ("agent", "model", "effort")):
+        probs.append("producer must be {agent, model, effort} strings")
+    if meta.get("parent") is not None and not isinstance(meta.get("parent"), str):
+        probs.append("parent must be a string or null")
+    if not isinstance(meta.get("refs", []), list):
+        probs.append("refs must be a list")
+    if meta.get("status") not in META_STATUSES:
+        probs.append("status must be one of %s" % ", ".join(META_STATUSES))
+    exc = meta.get("exceptions", [])
+    if not isinstance(exc, list) or any(not isinstance(e, dict) or not e.get("check") for e in exc):
+        probs.append("exceptions must be a list of {check, value?, selector?, reason}")
+    return probs

@@ -1,0 +1,164 @@
+"""Gallery data (`_gallery/data.js`, DESIGN §7.1) and asset copy."""
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from . import TOOL_VERSION
+from . import state as st_mod
+from .brief import round_first_request
+from .build import read_build
+from .ids import page_group, parse_attempt
+from .util import ASSETS, DRAFTER_PY, now_iso, rel_posix, write_text_atomic
+from .workspace import Workspace
+
+REPORT_MAX = 200_000
+GALLERY_ASSETS = ASSETS / "gallery"
+SKIP_ASSET_DIRS = {"dev"}
+
+
+def _rel(ws: Workspace, p: Path) -> str:
+    return rel_posix(p, ws.gallery_dir)
+
+
+def _file(ws: Workspace, p: Path) -> Optional[str]:
+    return _rel(ws, p) if p.is_file() else None
+
+
+def attempt_entry(ws: Workspace, st: dict, page: str, aid: str) -> dict:
+    pa = parse_attempt(aid)
+    adir = ws.attempt_dir(page, aid)
+    meta, err = ws.read_meta(page, aid)
+    b = read_build(ws, page, aid)
+    status = meta.get("status") if meta.get("status") in ("pending", "done", "failed") else ("failed" if err else "pending")
+    report = adir / "REPORT.md"
+    prod = meta.get("producer") if isinstance(meta.get("producer"), dict) else {}
+    entry = {
+        "id": aid, "round": pa.round, "slot": pa.slot, "variant": pa.variant,
+        "parent": meta.get("parent"), "refs": list(meta.get("refs") or []), "children": [],
+        "title": meta.get("title") or "", "summary": meta.get("summary") or "",
+        "producer": {"agent": prod.get("agent", ""), "model": prod.get("model", ""), "effort": prod.get("effort", "")},
+        "created": meta.get("created") or "", "status": status,
+        "build": None,
+        "files": {
+            "html": _file(ws, adir / "index.html"),
+            "image": _file(ws, adir / "out" / "page.png"),
+            "pdf": _file(ws, adir / "out" / "page.pdf"),
+            "report": _file(ws, report),
+        },
+        "report_text": report.read_text(encoding="utf-8", errors="replace")[:REPORT_MAX] if report.is_file() else None,
+        "feedback": [{"id": f["id"], "text": f.get("text", ""), "at": f.get("at", ""), "status": f.get("status", "open")}
+                     for f in st["feedback"] if f.get("page") == page and f.get("attempt") == aid],
+    }
+    if err:
+        entry["error"] = err
+    if b:
+        entry["build"] = {"ok": bool(b.get("ok")), "warnings": list(b.get("warnings") or []),
+                          "errors": list(b.get("errors") or []),
+                          "pdf_bytes": (b.get("pdf") or {}).get("bytes"), "built_at": b.get("built_at")}
+    return entry
+
+
+def page_entry(ws: Workspace, st: dict, page: str) -> dict:
+    attempts = [attempt_entry(ws, st, page, a) for a in ws.attempt_ids(page)]
+    by_id = {a["id"]: a for a in attempts}
+    for a in attempts:
+        p = a.get("parent")
+        if p in by_id:
+            by_id[p]["children"].append(a["id"])
+    sel = st_mod.selected(st, page)
+    lineage: List[str] = []
+    cur = sel if sel in by_id else None
+    while cur and cur in by_id and cur not in lineage:
+        lineage.append(cur)
+        cur = by_id[cur].get("parent")
+    lineage.reverse()
+    rounds: Dict[int, List[dict]] = {}
+    for a in attempts:
+        rounds.setdefault(a["round"], []).append(a)
+    brief = ws.page_dir(page) / "BRIEF.md"
+    round_list = []
+    for r in sorted(rounds):
+        parents: List[str] = []
+        for a in rounds[r]:
+            p = a.get("parent")
+            if p and p not in parents and (by_id.get(p, {}).get("round") != r):
+                parents.append(p)
+        round_list.append({"round": r, "parent_summary": ", ".join(parents) or None,
+                           "first_request": round_first_request(brief, r), "attempts": rounds[r]})
+    created = [a["created"] for a in attempts if a.get("created")]
+    sel_info = st["selections"].get(page) or {}
+    return {
+        "id": page, "group": page_group(page), "title": ws.page_title(page),
+        "brief": _file(ws, brief),
+        "selected": sel if sel in by_id else None,
+        "selection_note": sel_info.get("note") or None,
+        "lineage": lineage,
+        "superseded": list(st["superseded"].get(page) or []),
+        "open_feedback": len(st_mod.open_feedback(st, page)),
+        "latest": max(created) if created else None,
+        "rounds": round_list,
+    }
+
+
+def build_data(ws: Workspace, mode: str = "static") -> dict:
+    st = st_mod.load(ws.root)
+    decks = []
+    for name, d in ws.decks.items():
+        out = ws.root / "decks" / name / str(d.get("output") or (name + ".pdf"))
+        decks.append({"name": name, "title": d.get("title") or name, "pages": list(d.get("pages") or []),
+                      "output": d.get("output"), "latest": _file(ws, out)})
+    return {
+        "tool_version": TOOL_VERSION,
+        "generated": now_iso(),
+        "workspace": {"title": ws.title, "root": str(ws.root), "size": {"width": ws.width, "height": ws.height},
+                      "lang": ws.lang, "groups": ws.groups},
+        "skill": {"drafter_py": str(DRAFTER_PY)},
+        "mode": mode,
+        "decks": decks,
+        "pages": [page_entry(ws, st, p) for p in ws.page_ids(include_excluded=False)],
+    }
+
+
+def data_js(data: dict) -> str:
+    body = json.dumps(data, ensure_ascii=False, indent=1).replace("</", "<\\/")
+    return "window.DRAFTER = %s;\n" % body
+
+
+def copy_assets(ws: Workspace) -> bool:
+    """Copy assets/gallery/* (except dev/) into _gallery/. Returns False if the gallery UI is missing."""
+    gd = ws.gallery_dir
+    gd.mkdir(exist_ok=True)
+    if not GALLERY_ASSETS.is_dir():
+        return False
+    for src in GALLERY_ASSETS.iterdir():
+        if src.name in SKIP_ASSET_DIRS or src.name.startswith("."):
+            continue
+        dst = gd / src.name
+        if src.is_dir():
+            if dst.exists():
+                shutil.rmtree(str(dst))
+            shutil.copytree(str(src), str(dst))
+        else:
+            shutil.copy2(str(src), str(dst))
+    return (gd / "index.html").is_file()
+
+
+def write_gallery(ws: Workspace) -> dict:
+    has_ui = copy_assets(ws)
+    data = build_data(ws)
+    write_text_atomic(ws.gallery_dir / "data.js", data_js(data))
+    n = sum(len(r["attempts"]) for p in data["pages"] for r in p["rounds"])
+    return {"index": str(ws.gallery_dir / "index.html"), "data": str(ws.gallery_dir / "data.js"),
+            "pages": len(data["pages"]), "attempts": n, "ui": has_ui}
+
+
+def refresh_quiet(ws: Workspace) -> Optional[str]:
+    """Refresh the gallery after a state change; return a warning instead of raising."""
+    try:
+        write_gallery(ws)
+        return None
+    except Exception as e:  # gallery refresh must never break the main command
+        return "gallery refresh failed: %s" % e
