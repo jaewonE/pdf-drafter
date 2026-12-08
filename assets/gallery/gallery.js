@@ -511,11 +511,6 @@
     var title = ws().title || "";
     document.title = "pdf-drafter" + (title ? " · " + title : "");
     $("#ws-title").textContent = title ? " · " + title : "";
-    var m = $("#mode");
-    var mode = sample ? "sample" : isLive() ? "live" : "static";
-    m.className = "mode " + mode;
-    m.textContent = t("mode." + mode);
-    m.title = t("mode." + mode + ".title");
     var b = $("#mode-badge"), bm = sample ? "sample" : isLive() ? "live" : "file";
     b.className = "mode-badge " + bm;
     var kids = [h("span", { text: t("badge." + bm) })];
@@ -808,9 +803,9 @@
       selectPage(p);
       state.knownRounds = rounds(p).map(function (r) { return r.round; });
     }
-    setSeg("#size", "data-size", document.documentElement.getAttribute("data-thumb"));
+    $("#size").value = document.documentElement.getAttribute("data-thumb");
     setSeg("#sort", "data-sort", state.sort);
-    setSeg("#lang", "data-lang", lang);
+    $("#lang").value = lang;
     if (!$("#modal").hidden) {
       var mp = findPage(state.modalPage);
       var ma = mp && findAttempt(mp, state.modalId);
@@ -831,7 +826,7 @@
   function setSize(v, save) {
     if (SIZES.indexOf(v) < 0) v = "150";
     document.documentElement.setAttribute("data-thumb", v);
-    setSeg("#size", "data-size", v);
+    $("#size").value = v;
     if (save) store(KEY.size, v);
   }
   function setSort(v, save) {
@@ -1090,10 +1085,7 @@
         renderPage();
       }
     });
-    $("#size").addEventListener("click", function (e) {
-      var b = e.target.closest("[data-size]");
-      if (b) setSize(b.getAttribute("data-size"), true);
-    });
+    $("#size").addEventListener("change", function (e) { setSize(e.target.value, true); });
     $("#sort").addEventListener("click", function (e) {
       var b = e.target.closest("[data-sort]");
       if (!b || b.getAttribute("data-sort") === state.sort) return;
@@ -1101,10 +1093,9 @@
       renderPage();
       if (!$("#modal").hidden) { var mp = findPage(state.modalPage), ma = mp && findAttempt(mp, state.modalId); if (ma) openModal(mp, ma); }
     });
-    $("#lang").addEventListener("click", function (e) {
-      var b = e.target.closest("[data-lang]");
-      if (!b || b.getAttribute("data-lang") === lang) return;
-      setLang(b.getAttribute("data-lang"), true);
+    $("#lang").addEventListener("change", function (e) {
+      if (e.target.value === lang) return;
+      setLang(e.target.value, true);
       renderAll();
     });
     $("#m-prev").addEventListener("click", function () { move(-1); });

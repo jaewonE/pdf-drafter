@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 — 2026-12-08
+
+- `agents` command: detects the Claude Code, Codex and Antigravity CLIs on PATH, their listed models and login state (free local commands only, no secrets printed), and suggests a slot mix across providers at effort medium.
+- Setup: the round-setup question is built from `agents`; options name provider, model and CLI and state that the default effort is medium.
+- "Set up the gallery" / "갤러리 세팅해줘" runs the whole setup; README shows it.
+- Gallery: settings at the sidebar bottom are a labeled grid (sort buttons, size and language drop-downs) without the mode text; Present and Export share one control style.
+
 ## 1.1.0 — 2026-12-08
 
 - Setup asks two questions in order: gallery mode (live recommended; file mode is read-only), then round setup (drafts per round and the producer of each slot). Answers are saved (`gallery_mode`, `round_defaults`) and apply to later work unless the user asks otherwise.

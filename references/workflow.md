@@ -22,7 +22,7 @@ Command prefix below: `drafter` = `python3 "<skill>/scripts/drafter.py"`.
       - *live*: a local server on 127.0.0.1 opened in the default browser. Select, Feedback and Export save directly from the page; Export asks where to save.
       - *file*: open `_gallery/index.html` directly. Read-only: those buttons only copy a sentence to paste to you. No background process.
       Save: set `"gallery_mode": "live"` or `"file"` in `drafter.json`.
-   2. **Round setup:** drafts per round and the producer (agent/model/effort) of each slot. Propose one from the agents you can use. Save: `drafter defaults --slots 3 --producer a="…" --producer b="…" …`.
+   2. **Round setup:** first run `drafter agents`. It lists only CLIs found on PATH (claude = Anthropic Claude Code, codex = OpenAI Codex, agy = Google Antigravity) with their listed models and login state, plus a suggested mix. Offer only installed, logged-in agents (mark "login unknown" when it cannot be checked), prefer different providers across slots, and write every option as provider + model + CLI (e.g. `OpenAI GPT sol (codex)`, `Google Gemini flash (agy)`), never just "current model" or "pro". Say that the default reasoning effort is **medium** for every slot unless the user picks another. Ask for drafts per round and the producer of each slot. Save: `drafter defaults --slots 3 --producer a="…" --producer b="…" …`.
 8. Open the gallery:
    - live: start `drafter serve --open` as a background process. If a server for this workspace is already running it is reused (`serve --status` prints its URL; `serve --stop` stops it). Other workspaces may run their own servers at the same time on other ports.
    - file: `drafter gallery --open`.

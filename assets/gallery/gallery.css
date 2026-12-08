@@ -42,30 +42,52 @@ code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, m
 .top-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .top h1 { font-size: 17px; margin: 0; font-weight: 650; white-space: nowrap; }
 .top h1 .brand { color: var(--muted); font-weight: 600; }
-.mode { flex: none; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; border-radius: 999px; padding: 1px 8px; border: 1px solid var(--line); color: var(--muted); }
-.mode.live { background: #e3f1ea; color: var(--ok); border-color: #b8dcc8; }
-.mode.sample { background: #fff4e0; color: var(--warn); border-color: #f0d6a8; }
 .gen { color: var(--muted); font-size: 11px; }
 .groups { display: flex; gap: 4px; flex: 1; flex-wrap: wrap; }
 .groups button { border-radius: 999px; padding: 3px 12px; }
 .groups button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
 .groups .n { opacity: .6; margin-left: 6px; font-size: 12px; }
-.actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-left: auto; }
+.actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-left: auto; }
 .act-label { color: var(--muted); font-size: 12px; margin-left: 4px; }
-.present-box { display: inline-flex; gap: 4px; align-items: center; }
+/* top-right controls (DESIGN §12.8): the presentation group [deck ▾ | ▶ Present] and the export split
+   button [PDF Export | ▾] share one height, radius, border and padding scale.
+   The group draws the outer border; the parts inside are borderless and divided by a 1px line. */
+.ctl-group {
+  --ctl-h: 30px;
+  position: relative; display: inline-flex; align-items: stretch; height: var(--ctl-h);
+  border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
+}
+.ctl-group:hover { border-color: #b5b5ba; }
+.ctl-group > button, .ctl-group > select {
+  height: 100%; margin: 0; border: 0; border-radius: 0; background: transparent;
+  display: inline-flex; align-items: center; gap: 6px; padding: 0 10px;
+  font-size: 13px; line-height: 1; white-space: nowrap;
+}
+.ctl-group > :not([hidden]) ~ button, .ctl-group > :not([hidden]) ~ select { border-left: 1px solid var(--line); }
+.ctl-group > :first-child, .ctl-group > [hidden] + * { border-radius: 5px 0 0 5px; }
+.ctl-group > button:last-of-type { border-radius: 0 5px 5px 0; }
+.ctl-group > [hidden] + button:last-of-type { border-radius: 5px; }
+.ctl-group > button:hover:not(:disabled), .ctl-group > select:hover { background: #ececec; }
+.ctl-group > button:focus-visible, .ctl-group > select:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: -2px; position: relative; z-index: 1;
+}
+.ctl-group > button:disabled { opacity: .45; }
+.ctl-group svg { flex: none; display: block; }
+
+.present-box select { max-width: 200px; padding-right: 6px; cursor: pointer; }
+#present-btn { font-weight: 650; color: var(--accent); }
+#present-btn .ico-play { color: var(--accent); }
 
 /* export split button: [PDF icon Export | ▾] */
-.split { position: relative; display: inline-flex; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
-.split > button { border: 0; border-radius: 0; background: transparent; }
-.split-main { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px 0 0 6px !important; font-weight: 650; }
-.split-more { padding: 4px 8px; border-left: 1px solid var(--line) !important; border-radius: 0 6px 6px 0 !important; }
-.split > button:hover:not(:disabled) { background: #ececec; }
+.split-main { font-weight: 650; }
+.split-more { padding: 0 9px; font-size: 12px; }
 .split.busy { opacity: .7; }
 /* file mode (DESIGN §12.7): looks disabled, still clickable (copies a sentence), tooltip on hover */
 button.is-off, button.is-off:hover:not(:disabled), .menu [role=menuitem].is-off {
   color: #9aa0a6; background: #f1f1f0; border-color: var(--line); cursor: help;
 }
 button.primary.is-off { color: #fff; background: #b4b9c2; border-color: #b4b9c2; }
+.split.is-off { background: #f1f1f0; }
 .split.is-off > button.is-off, .split.is-off > button.is-off:hover { background: transparent; }
 .split.is-off .ico-pdf { color: #b5b5ba; }
 .split.busy .split-main { cursor: progress; }
@@ -77,9 +99,6 @@ button.primary.is-off { color: #fff; background: #b4b9c2; border-color: #b4b9c2;
 }
 .menu button { border: 0; text-align: left; padding: 6px 10px; border-radius: 4px; white-space: nowrap; background: transparent; }
 .menu button:hover:not(:disabled), .menu button:focus-visible { background: #ececec; outline: none; }
-.present-box select { font-size: 12px; padding: 4px 6px; max-width: 200px; }
-#present-btn { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
-#present-btn:hover { background: #2449b0; }
 
 .seg { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .seg button { border: 0; border-radius: 0; border-right: 1px solid var(--line); padding: 4px 10px; }
@@ -94,13 +113,17 @@ button.primary.is-off { color: #fff; background: #b4b9c2; border-color: #b4b9c2;
   display: flex; flex-direction: column; border-right: 1px solid var(--line);
 }
 .nav-pages { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 16px 8px 16px 16px; }
+/* settings (DESIGN §12.8): one 2-column grid, label left, controls of equal width and height right */
 .nav-settings {
-  flex: none; display: flex; flex-direction: column; gap: 6px;
+  flex: none; display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 6px 10px;
   padding: 10px 12px 12px 16px; border-top: 1px solid var(--line); background: var(--bg);
 }
-.set-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.set-row .act-label { margin-left: 0; min-width: 34px; }
-.nav-settings .seg button { padding: 3px 8px; font-size: 12px; }
+.set-label { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.set-ctl { width: 100%; min-width: 0; height: 28px; margin: 0; font-size: 12px; }
+select.set-ctl { padding: 0 6px; cursor: pointer; }
+.seg.set-ctl { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); background: var(--panel); }
+.seg.set-ctl button { padding: 0 4px; font-size: 12px; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nav-settings .gen { grid-column: 1 / -1; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nav-head { padding: 0 8px 8px; }
 .nav-name { font-weight: 650; font-size: 13px; }
 .nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -375,7 +398,7 @@ body.presenting { overflow: hidden; }
   .layout { grid-template-columns: 1fr; }
   #nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
   .nav-pages { max-height: 40vh; padding: 8px 16px; }
-  .nav-settings { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 16px; }
+  .nav-settings { grid-template-columns: max-content minmax(0, 240px); padding: 8px 16px; }
   .actions { margin-left: 0; }
   .nav-list { flex-direction: row; flex-wrap: wrap; }
   .nav-item { width: auto; }

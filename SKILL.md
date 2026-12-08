@@ -1,6 +1,6 @@
 ---
 name: pdf-drafter
-description: Draft fixed-size pages (slides, portfolio sheets, posters, A4 documents) as HTML one page at a time, run rounds of several competing drafts per page, compare them in a local gallery, record the user's picks and feedback, and assemble the selected drafts into a PDF. Use when the user wants to build a deck, portfolio, or other paged PDF through iterative drafts ("make 3 drafts of page 2", "next round with my feedback", "select r03-a", "build the PDF", "open the gallery", "갤러리 열어줘" / "갤러리 열어 줘"), or mentions pdf-drafter, a drafter.json workspace, or attempt IDs like r02-b. macOS only.
+description: Draft fixed-size pages (slides, portfolio sheets, posters, A4 documents) as HTML one page at a time, run rounds of several competing drafts per page, compare them in a local gallery, record the user's picks and feedback, and assemble the selected drafts into a PDF. Use when the user wants to build a deck, portfolio, or other paged PDF through iterative drafts ("make 3 drafts of page 2", "next round with my feedback", "select r03-a", "build the PDF", "open the gallery", "갤러리 열어줘", "set up the gallery", "갤러리 세팅해줘"), or mentions pdf-drafter, a drafter.json workspace, or attempt IDs like r02-b. macOS only.
 ---
 
 # pdf-drafter
@@ -27,7 +27,7 @@ Always call through `python3` (never rely on execute bits). Commands find the wo
 5. **Delegation follows the host.** How to launch subagents and which models to use is decided by the user or the host instructions (AGENTS.md, CLAUDE.md, …), not by this skill.
 6. **Two setup questions, in this order, right after `init`** (skip any the user already answered; save each answer; tell the user that **unless they ask otherwise, these settings apply to all later work**):
    1. **Gallery mode.** Recommend *live* (a local server; Select, Feedback and Export save directly from the page). *File* mode opens `_gallery/index.html` directly and is **read-only**: those buttons only copy a sentence to paste to the agent. Save with `drafter.json` → `"gallery_mode": "live" | "file"`.
-   2. **Round setup.** How many drafts per round and which agent/model produces each slot; propose a setup from the agents available to you. Save with `defaults --slots N --producer a="…" …`.
+   2. **Round setup.** First run `agents` to see which CLIs (Claude Code, Codex, Antigravity) are really installed, which models they list and whether they are logged in; only offer what is usable, mixing providers when possible. Write each option with provider, model and CLI, e.g. `a: Anthropic Claude Sonnet (claude)`, `b: OpenAI GPT sol (codex)`, `c: Google Gemini flash (agy)`, and state that **the default reasoning effort is medium for all**. Ask how many drafts per round and which producer per slot. Save with `defaults --slots N --producer a="…" …`.
    If a round is requested while `round_defaults` is still missing, ask question 2 then. A different instruction later changes only that round, unless the user says to keep it (then update `defaults` or `gallery_mode`).
 7. **Selection lives in `state.json`.** Use `select`, `feedback`, `unselect`; never hand-edit `state.json`.
 
@@ -38,6 +38,7 @@ Always call through `python3` (never rely on execute bits). Commands find the wo
 | Check requirements | `doctor` |
 | New workspace here | `init --size 16:9 --title "…" [--lang en\|ko]` |
 | Add / list pages | `page add s02 "Problem"` · `page list` |
+| Available agents (CLI, models, login) | `agents` |
 | Round setup (count, producers) | `defaults` · `defaults --slots 3 --producer a="…" --producer b="…"` |
 | Start a round | `round new s02 [--slots 3] [--producer b="…"] [--parent r01-b] [--ref r01-c]` |
 | Variant of one draft | `round new s02 --variant full --from r02-a` |
@@ -50,7 +51,7 @@ Always call through `python3` (never rely on execute bits). Commands find the wo
 | Export | `export zip [--deck main] --out FILE.zip` (selected, 2x PNG) · `export zip --all --out FILE.zip` · `export png --selected --out DIR` · `export html s02/r02-b --out DIR` |
 | Gallery | `serve --open` (live, default; run it in the background) · `gallery` (regenerate the static file) |
 
-**"Open the gallery" / "갤러리 열어줘"** always means: open the **live** gallery (`serve --open`, background), whatever `gallery_mode` says, and give the file path too. If no `drafter.json` is found from the current folder, ask which workspace to open. When you open the gallery on your own initiative (after setup or a round), follow `gallery_mode` (absent = live). *live:* `serve --open` in the background; it reuses a server already running for this workspace (`serve --status` shows the URL, `serve --stop` stops it), and several workspaces can run side by side on different ports. Also give the user the file path `<workspace>/_gallery/index.html`. *file:* `gallery --open`, and mention that live mode enables the buttons. In file mode the page shows a "File mode · read-only" badge; interactive buttons look disabled, explain themselves on hover and copy a sentence on click. PDFs can always be built from the CLI (`deck build`, `export pdf`) in either mode.
+**"Set up the gallery" / "갤러리 세팅해줘"** means: run the whole setup in the current folder (`doctor` → `init` → the two setup questions → open the gallery); ask for page size, title and pages if unknown. **"Open the gallery" / "갤러리 열어줘"** always means: open the **live** gallery (`serve --open`, background), whatever `gallery_mode` says, and give the file path too. If no `drafter.json` is found from the current folder, ask which workspace to open. When you open the gallery on your own initiative (after setup or a round), follow `gallery_mode` (absent = live). *live:* `serve --open` in the background; it reuses a server already running for this workspace (`serve --status` shows the URL, `serve --stop` stops it), and several workspaces can run side by side on different ports. Also give the user the file path `<workspace>/_gallery/index.html`. *file:* `gallery --open`, and mention that live mode enables the buttons. In file mode the page shows a "File mode · read-only" badge; interactive buttons look disabled, explain themselves on hover and copy a sentence on click. PDFs can always be built from the CLI (`deck build`, `export pdf`) in either mode.
 
 When the user pastes a line starting with `pdf-drafter:` (copied from the read-only gallery), run the matching command; the second pasted line is the exact command.
 

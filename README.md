@@ -73,7 +73,16 @@ claude        # or: codex, agy
 
 > Use pdf-drafter to make a 16:9 pitch deck in English: s01 cover, s02 problem, s03 solution. Brand color #2F5BEA, font Pretendard (the files are in ~/Fonts).
 
-The agent asks for anything it cannot infer, then sets up the workspace:
+Or just say:
+
+> Set up the gallery.  *(Korean: 갤러리 세팅해줘)*
+
+Either way the agent runs the whole setup. It asks for anything it cannot infer (page size, title, pages), then asks two questions in order:
+
+1. **Gallery mode:** live (recommended; Select, Feedback and Export work in the page) or file (read-only; those buttons copy a sentence for the agent).
+2. **Round setup:** how many drafts per round and who makes each one. The agent first checks which agent CLIs are installed and logged in on your Mac (`drafter.py agents`) and proposes a mix such as `a: Anthropic Claude Sonnet (claude)`, `b: OpenAI GPT sol (codex)`, `c: Google Gemini flash (agy)`, all at reasoning effort **medium** unless you choose otherwise.
+
+Your answers apply to all later work unless you ask otherwise. The workspace then looks like this:
 
 ```
 pitch-deck/
@@ -96,6 +105,8 @@ The agent fills each slot, checks that every build passes, and opens the gallery
 ## Use
 
 Talk to your agent in the project folder:
+
+> Set up the gallery.
 
 > Let's make a 16:9 pitch deck here with pdf-drafter: cover, problem, solution, demo, closing.
 

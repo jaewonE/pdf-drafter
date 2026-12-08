@@ -51,6 +51,36 @@ def cmd_doctor(args) -> Result:
     return r, lines, EXIT_OK if r["ok"] else EXIT_USAGE
 
 
+def cmd_agents(args) -> Result:
+    from .agents import detect_agents
+    if not 1 <= args.slots <= 26:
+        raise DrafterError("--slots must be 1..26")
+    r = detect_agents(args.slots)
+    lines = []
+    for a in r["agents"]:
+        if not a["installed"]:
+            lines.append("%-7s not installed (not on PATH)" % a["cli"])
+            continue
+        if a["models"] is not None:
+            models = "%d models (%s)" % (len(a["models"]), a["models_source"])
+        else:
+            models = "models unknown"
+        lines.append("%-7s %s %s · version %s · auth %s · %s" % (
+            a["cli"], a["provider"], a["product"], a["version"] or "unknown", a["auth"], models))
+        if a["models"]:
+            names = [m["name"] for m in a["models"]]
+            lines.append("        " + ", ".join(names[:8]) + (" …" if len(names) > 8 else ""))
+        for n in a["notes"]:
+            lines.append("        note: %s" % n)
+    if r["suggestion"]:
+        lines.append("suggestion (default effort is medium for every slot):")
+        for s in r["suggestion"]:
+            lines.append("  %s: %s%s" % (s["slot"], s["label"], "" if s["auth"] == "ok" else "  [auth unknown]"))
+    else:
+        lines.append("no usable agent CLI found (install and sign in to claude, codex or agy)")
+    return r, lines, EXIT_OK
+
+
 def cmd_init(args) -> Result:
     from .rounds import init_workspace
     target = Path(args.dir).expanduser() if args.dir else Path.cwd()
@@ -452,6 +482,10 @@ def make_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("doctor", help="check requirements and compile the WebKit helper")
     s.add_argument("--no-compile", action="store_true", help="skip compiling the Swift helper")
     s.set_defaults(fn=cmd_doctor, needs_ws=False)
+
+    s = sub.add_parser("agents", help="detect local agent CLIs (claude, codex, agy) and suggest slot producers")
+    s.add_argument("--slots", type=int, default=3, help="number of slots to suggest (default 3)")
+    s.set_defaults(fn=cmd_agents, needs_ws=False)
 
     s = sub.add_parser("init", help="create a workspace in the current folder")
     s.add_argument("--size", default="16:9", help="16:9 | a4 | a4-landscape | letter | WxH (CSS px)")
