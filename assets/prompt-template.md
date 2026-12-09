@@ -9,16 +9,17 @@ Read first:
 - {{brief}} (sections up to and including "## Round {{round}}"; your slot row is `{{attempt}}`)
 {{refs_line}}
 Write only inside: {{attempt_dir}}/
-Everything else (shared/, rules/, refs/, BRIEF.md, other attempts, state.json, drafter.json) is read-only.
+Everything else (shared/, library/, rules/, refs/, BRIEF.md, other attempts, state.json, drafter.json) is read-only.
 Page rules: {{page_rules}}
 
 Your folder already contains: {{contents}}
-Keep `index.html` as one `<section class="page">` linking tokens.css → base.css → page.css by relative path.
+{{structure_block}}
 No external URLs (fonts, images, scripts): use local files only.
-
+{{library_block}}
 Build until exit code 0:
   python3 "{{drafter_py}}" build "{{attempt_dir}}"
-If a check cannot pass, do not bypass it: explain why in REPORT.md. Only the orchestrator records user-approved exceptions in meta.json.
+If a check cannot pass, do not bypass it: explain why in REPORT.md.
+If something is ambiguous or needs a decision from the user, do not guess: write the question at the top of REPORT.md under "Questions" and finish with what you can; the orchestrator asks the user. Never write meta.json "exceptions" yourself: the orchestrator records user-approved ones and `lib answer` records the UI agent's.
 {{visual_review}}
 
 Finish:

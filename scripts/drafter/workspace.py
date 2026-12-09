@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import FORMAT_VERSION
-from .ids import attempt_sort_key, is_page_id, page_group, parse_attempt
-from .util import DrafterError, read_json, write_json_atomic
+from .ids import SHEET_PREFIXES, attempt_sort_key, is_page_id, page_group, parse_attempt
+from .util import DrafterError, file_lock, read_json, write_json_atomic
 
 CONFIG = "drafter.json"
 STATE = "state.json"
@@ -32,7 +33,7 @@ DEFAULT_CHECKS = {
 
 LEVEL_CHECKS = ("blur_effects", "gradient_alpha")  # "error" | "warn" | "off"
 
-META_STATUSES = ("pending", "done", "failed")
+META_STATUSES = ("pending", "done", "failed", "needs-ui")
 
 GALLERY_MODES = ("live", "file")  # DESIGN §12.7; missing = "live"
 
@@ -105,6 +106,13 @@ class Workspace:
         if c.get("gallery_mode", "live") not in GALLERY_MODES:
             raise DrafterError("drafter.json: gallery_mode must be \"live\" or \"file\"")
         validate_round_defaults(c.get("round_defaults"))
+        if self.checks.get("library", "warn") not in ("warn", "off"):
+            raise DrafterError('drafter.json: checks.library must be "warn" or "off"')
+        if type(c.get("ui_visual_review", False)) is not bool:
+            raise DrafterError("drafter.json: ui_visual_review must be a boolean")
+        library = c.get("library", {})
+        if not isinstance(library, dict) or type(library.get("enabled", False)) is not bool:
+            raise DrafterError("drafter.json: library.enabled must be a boolean")
 
     @property
     def round_defaults(self) -> dict:
@@ -115,7 +123,27 @@ class Workspace:
     def save_config(self) -> None:
         write_json_atomic(self.root / CONFIG, self.config)
 
+    @contextmanager
+    def edit_config(self):
+        with file_lock(self.runtime_dir / "config.lock"):
+            self.config = Workspace.load(self.root).config
+            yield
+            self.validate_config()
+            self.save_config()
+
     # ---------- config accessors ----------
+    @property
+    def library_enabled(self) -> bool:
+        return self.config.get("library", {}).get("enabled", False)
+
+    @property
+    def library_dir(self) -> Path:
+        return self.root / "library"
+
+    @property
+    def sheets_dir(self) -> Path:
+        return self.library_dir / "sheets"
+
     @property
     def width(self) -> int:
         return int(self.config["size"]["width"])
@@ -177,8 +205,23 @@ class Workspace:
         """<root>/.drafter: machine-local runtime files (serve.json). Not versioned."""
         return self.root / ".drafter"
 
+    def is_sheet(self, page: str) -> bool:
+        # An older workspace can already have a content page with a reserved prefix.
+        return (self.library_enabled and page_group(page) in SHEET_PREFIXES
+                and not (self.pages_dir / page).is_dir())
+
+    def sheet_ids(self) -> List[str]:
+        if not self.library_enabled or not self.sheets_dir.is_dir():
+            return []
+        return sorted(d.name for d in self.sheets_dir.iterdir()
+                      if d.is_dir() and is_page_id(d.name) and self.is_sheet(d.name))
+
+    def draft_ids(self, include_excluded: bool = True) -> List[str]:
+        return self.page_ids(include_excluded) + [
+            p for p in self.sheet_ids() if include_excluded or p not in self.exclude]
+
     def page_dir(self, page: str) -> Path:
-        return self.pages_dir / page
+        return (self.sheets_dir if self.is_sheet(page) else self.pages_dir) / page
 
     def attempts_dir(self, page: str) -> Path:
         return self.page_dir(page) / "attempts"
@@ -228,14 +271,15 @@ class Workspace:
     def resolve_attempt_path(self, path: Path) -> Tuple[str, str]:
         """Map an attempt folder path to (page, attempt)."""
         p = path.resolve()
-        try:
-            rel = p.relative_to(self.pages_dir.resolve())
-        except ValueError:
-            raise DrafterError("%s is not inside %s" % (path, self.pages_dir))
-        parts = rel.parts
-        if len(parts) < 3 or parts[1] != "attempts" or not parse_attempt(parts[2]) or len(parts) > 3:
-            raise DrafterError("%s is not an attempt folder (pages/<page>/attempts/<attempt>)" % path)
-        return parts[0], parts[2]
+        for base in (self.pages_dir, self.sheets_dir):
+            try:
+                parts = p.relative_to(base.resolve()).parts
+            except ValueError:
+                continue
+            if (len(parts) == 3 and is_page_id(parts[0]) and parts[1] == "attempts"
+                    and parse_attempt(parts[2]) and self.attempt_dir(parts[0], parts[2]).resolve() == p):
+                return parts[0], parts[2]
+        raise DrafterError("%s is not a page or sheet attempt folder" % path)
 
     def page_title(self, page: str) -> str:
         from .brief import brief_title
@@ -307,6 +351,13 @@ def validate_meta(meta: dict, page: str, attempt: str) -> List[str]:
         probs.append("refs must be a list")
     if meta.get("status") not in META_STATUSES:
         probs.append("status must be one of %s" % ", ".join(META_STATUSES))
+    for key in ("theme", "library_rev"):
+        if key in meta and not isinstance(meta[key], str):
+            probs.append("%s must be a string" % key)
+    for key in ("ui_requests", "targets"):
+        if key in meta and (not isinstance(meta[key], list) or
+                            any(not isinstance(value, str) for value in meta[key])):
+            probs.append("%s must be a list of strings" % key)
     exc = meta.get("exceptions", [])
     if not isinstance(exc, list) or any(not isinstance(e, dict) or not e.get("check") for e in exc):
         probs.append("exceptions must be a list of {check, value?, selector?, reason}")

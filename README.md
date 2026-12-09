@@ -59,18 +59,24 @@ The agent runs the bundled script, which you can also run yourself:
 python3 ~/.agents/skills/pdf-drafter/scripts/drafter.py status
 ```
 
+## Style references and settings
+
+Add a reference image, PDF, local HTML or presentation with `ref add` and prepare it with `ref prep`. Use the resulting page images and extracted facts to build a shared library of themes, elements, components and templates. Open **Library** in the gallery to review the generated sheets.
+
+Open **⚙ Settings** to change view preferences and, in live mode, save workspace settings. File mode copies a command for workspace changes.
+
 ## Example
 
-`examples/minimal` is a two-page workspace with briefs, three drafts and selections. Run `build --all`, `gallery --open` and `deck build` inside it.
+`examples/minimal` contains a one-page draft and its design library. Run `lib sheet`, `build --all`, `gallery --open` and `deck build` inside it.
 
 ## Gallery
 
-During setup the agent asks which gallery mode you want (live is recommended) and how many drafts each round should have, made by which agents. Saying "open the gallery" always opens the **live gallery** in your default browser (`serve --open`, a local server on 127.0.0.1); the agent also gives you the file `_gallery/index.html`. Several projects can have live galleries open at once.
+During setup the agent asks about gallery mode, draft count and slot assignments, style references, and who should maintain the library. Opening the gallery uses the saved mode. Live is the default and runs on 127.0.0.1. Several projects can have live galleries open at once.
 
 - **Live** (the URL): *Select* and *Feedback* save immediately. **Export ▾** saves a PDF of the deck, a Zip of the selected images, or a Zip of every version's images; a macOS save dialog asks where each time.
 - **File** (`_gallery/index.html`): read-only, shown by a "File mode · read-only" badge next to the title. Select, Feedback and Export look disabled; hover them for an explanation, click them to copy a sentence to paste to your agent. The PDF can always be built by the agent or with `drafter.py export pdf` / `deck build`, with or without the gallery.
 
-Layout: group tabs on top, with **Present** and **Export** at the right end. The page list is in the left sidebar, and the settings (sort, thumbnail size, language, mode) are fixed at the bottom of the sidebar. Each draft has HTML, image (2x) and report views.
+Switch between **Slides** and **Library** at the top. The left sidebar lists pages or sheets and has a **⚙ Settings** button at the bottom. Open a draft to view its HTML, image (2x), and report. For library drafts, the HTML opens with the styles saved at build time. The viewer can also load the current styles.
 
 Viewer keys:
 - ← / →: previous or next draft
@@ -82,7 +88,9 @@ Viewer keys:
 ```
 drafter.json      settings: page size, groups, checks, decks
 state.json        selections, feedback, in-place edit history
-shared/           your design tokens, base CSS, fonts
+library/          design catalog, themes, components, templates, sheets
+references/       supplied style references and prepared pages
+shared/           design tokens, base CSS and fonts for legacy workspaces
 rules/            your written format rules (producers read them)
 pages/<id>/       BRIEF.md, refs/, attempts/rRR-x/ (index.html, page.css, assets/, out/)
 decks/            assembled PDFs and archive

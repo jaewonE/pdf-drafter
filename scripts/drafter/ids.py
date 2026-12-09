@@ -5,8 +5,9 @@ import re
 from typing import NamedTuple, Optional, Tuple
 
 PAGE_RE = re.compile(r"^[a-z]+[0-9]{2}$")
-ATTEMPT_RE = re.compile(r"^r(\d{2})-([a-z])(?:-([a-z0-9]+))?$")
-VARIANT_RE = re.compile(r"^[a-z0-9]+$")
+ATTEMPT_RE = re.compile(r"^r(\d{2})-([a-z])(?:-([a-z0-9]+(?:-[a-z0-9]+)*))?$")
+VARIANT_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+SHEET_PREFIXES = ("tpl", "cmp", "thm", "elm")
 SLOTS = "abcdefghijklmnopqrstuvwxyz"
 
 
@@ -18,7 +19,7 @@ class AttemptId(NamedTuple):
 
 
 def is_page_id(s: str) -> bool:
-    return bool(PAGE_RE.match(s or ""))
+    return bool(PAGE_RE.fullmatch(s or ""))
 
 
 def page_group(page_id: str) -> str:
@@ -27,7 +28,7 @@ def page_group(page_id: str) -> str:
 
 
 def parse_attempt(s: str) -> Optional[AttemptId]:
-    m = ATTEMPT_RE.match(s or "")
+    m = ATTEMPT_RE.fullmatch(s or "")
     if not m:
         return None
     return AttemptId(s, int(m.group(1)), m.group(2), m.group(3))

@@ -98,7 +98,8 @@ def slot_rows(attempts: List[str], producers: Optional[Dict[str, Optional[str]]]
 
 
 def add_round(path: Path, round_no: int, attempts: List[str], parent: Optional[str], refs: List[str],
-              feedback: List[dict], producers: Optional[Dict[str, Optional[str]]] = None) -> str:
+              feedback: List[dict], producers: Optional[Dict[str, Optional[str]]] = None,
+              theme: Optional[str] = None) -> str:
     """Make sure BRIEF.md has a `## Round N` section with the slot rows and open feedback.
 
     - No section yet: append the round template.
@@ -118,6 +119,8 @@ def add_round(path: Path, round_no: int, attempts: List[str], parent: Optional[s
             "slot_rows": "\n".join(slot_rows(attempts, producers)),
             "feedback": "\n".join(fb).rstrip() if fb else "",
         })
+        if theme:
+            block = block.replace("## Round %d\n" % round_no, "## Round %d\n\n- Theme: `%s`\n" % (round_no, theme), 1)
         new = text.rstrip("\n") + "\n\n" + block.strip("\n") + "\n"
         write_text_atomic(path, new)
         return "created"
@@ -145,6 +148,10 @@ def add_round(path: Path, round_no: int, attempts: List[str], parent: Optional[s
         else:
             s, e = sub
             lines[e:e] = [""] + fb
+    theme_line = "- Theme: `%s`" % theme
+    span = _section_span(lines, round_no)
+    if theme and theme_line not in lines[span[0]:span[1]]:
+        lines[start + 1:start + 1] = ["", theme_line, ""]
     write_text_atomic(path, "\n".join(lines).rstrip("\n") + "\n")
     return "updated"
 

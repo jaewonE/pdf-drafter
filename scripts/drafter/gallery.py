@@ -12,7 +12,7 @@ from .brief import round_first_request
 from .build import HD_PNG, read_build
 from .ids import page_group, parse_attempt
 from .util import ASSETS, DRAFTER_PY, now_iso, rel_posix, write_text_atomic
-from .workspace import Workspace
+from .workspace import META_STATUSES, Workspace
 
 REPORT_MAX = 200_000
 GALLERY_ASSETS = ASSETS / "gallery"
@@ -32,7 +32,7 @@ def attempt_entry(ws: Workspace, st: dict, page: str, aid: str) -> dict:
     adir = ws.attempt_dir(page, aid)
     meta, err = ws.read_meta(page, aid)
     b = read_build(ws, page, aid)
-    status = meta.get("status") if meta.get("status") in ("pending", "done", "failed") else ("failed" if err else "pending")
+    status = meta.get("status") if meta.get("status") in META_STATUSES else ("failed" if err else "pending")
     report = adir / "REPORT.md"
     prod = meta.get("producer") if isinstance(meta.get("producer"), dict) else {}
     entry = {
@@ -41,6 +41,8 @@ def attempt_entry(ws: Workspace, st: dict, page: str, aid: str) -> dict:
         "title": meta.get("title") or "", "summary": meta.get("summary") or "",
         "producer": {"agent": prod.get("agent", ""), "model": prod.get("model", ""), "effort": prod.get("effort", "")},
         "created": meta.get("created") or "", "status": status,
+        "theme": meta.get("theme"), "library_rev": meta.get("library_rev"),
+        "ui_requests": meta.get("ui_requests", []), "targets": meta.get("targets", []),
         "build": None,
         "files": {
             "html": _file(ws, adir / "index.html"),
@@ -53,6 +55,8 @@ def attempt_entry(ws: Workspace, st: dict, page: str, aid: str) -> dict:
         "feedback": [{"id": f["id"], "text": f.get("text", ""), "at": f.get("at", ""), "status": f.get("status", "open")}
                      for f in st["feedback"] if f.get("page") == page and f.get("attempt") == aid],
     }
+    if ws.library_enabled:
+        entry["files"]["standalone"] = _file(ws, adir / "out" / "standalone.html")
     if err:
         entry["error"] = err
     if b:
@@ -105,7 +109,11 @@ def page_entry(ws: Workspace, st: dict, page: str) -> dict:
 
 
 def build_data(ws: Workspace, mode: str = "static") -> dict:
+    from .library import load_catalog
+    from .ref_inputs import list_refs
+    from .settings import get_settings
     st = st_mod.load(ws.root)
+    catalog = load_catalog(ws) if ws.library_enabled else {}
     decks = []
     for name, d in ws.decks.items():
         out = ws.root / "decks" / name / str(d.get("output") or (name + ".pdf"))
@@ -120,6 +128,12 @@ def build_data(ws: Workspace, mode: str = "static") -> dict:
         "mode": mode,
         "decks": decks,
         "pages": [page_entry(ws, st, p) for p in ws.page_ids(include_excluded=False)],
+        "sheets": [page_entry(ws, st, p) for p in ws.sheet_ids() if p not in ws.exclude],
+        "library": {"rev": catalog["rev"], "themes": list(catalog["themes"]),
+                    "default_theme": catalog["default_theme"]} if catalog else None,
+        "settings": get_settings(ws, catalog),
+        "references": [{"name": ref["name"], "format": ref["format"], "status": ref["status"]}
+                       for ref in list_refs(ws)],
     }
 
 

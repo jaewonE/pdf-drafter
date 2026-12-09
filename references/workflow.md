@@ -1,6 +1,6 @@
 # Workflow (orchestrator)
 
-You are the orchestrator: the agent talking with the user. You plan, write briefs, hand slots to producers, verify, and report. You do not write draft HTML yourself unless no subagents are available, in which case you act as the producer for one slot at a time, following that slot's `PROMPT.md` exactly.
+You are the orchestrator: the agent talking with the user. You plan, write briefs, hand slots to producers, verify, and report. When the workspace has a design library, a separate **UI agent** is its only writer and keeps pages consistent ([library.md](library.md) §3); you never edit the library yourself. You do not write draft HTML yourself unless no subagents are available, in which case you act as the producer for one slot at a time, following that slot's `PROMPT.md` exactly.
 
 Command prefix below: `drafter` = `python3 "<skill>/scripts/drafter.py"`.
 
@@ -14,7 +14,7 @@ Command prefix below: `drafter` = `python3 "<skill>/scripts/drafter.py"`.
    - `shared/styles/base.css`: page box (`.page` = exact size), fonts, shared components.
    - `shared/fonts/`: local font files (`@font-face` with relative URLs). No remote fonts.
    - `rules/`: written format rules every producer must follow (type roles, grid, color meaning, captions, sources). List them in `drafter.json` → `read_files`.
-   If the user gives references (PDFs, screenshots, a brand guide), put them in a page's `refs/` or a `rules/refs/` folder and derive the rules from them. Ask when a rule is a matter of taste.
+   With a design library (setup question 3), the library replaces `shared/styles/` as the style source: leave `shared/` minimal and let the UI agent build `library/` ([library.md](library.md)). Page-specific material still goes in that page's `refs/`.
 5. `drafter page add <id> "<title>"` for each page. IDs are a lowercase prefix plus two digits; the prefix is the group (`s01` slides, `t01` templates…). Set group labels in `drafter.json`.
 6. Edit `drafter.json` → `decks` with the page order of each output PDF.
 7. Ask the setup questions, **in this order**, one at a time or batched (skip what the user already said). End by stating: "Unless you ask otherwise, I will apply these settings to all later work."
@@ -23,7 +23,12 @@ Command prefix below: `drafter` = `python3 "<skill>/scripts/drafter.py"`.
       - *file*: open `_gallery/index.html` directly. Read-only: those buttons only copy a sentence to paste to you. No background process.
       Save: set `"gallery_mode": "live"` or `"file"` in `drafter.json`.
    2. **Round setup:** first run `drafter agents`. It lists only CLIs found on PATH (claude = Anthropic Claude Code, codex = OpenAI Codex, agy = Google Antigravity) with their listed models and login state, plus a suggested mix. Offer only installed, logged-in agents (mark "login unknown" when it cannot be checked), prefer different providers across slots, and write every option as provider + model + CLI (e.g. `OpenAI GPT sol (codex)`, `Google Gemini flash (agy)`), never just "current model" or "pro". Say that the default reasoning effort is **medium** for every slot unless the user picks another. Ask for drafts per round and the producer of each slot. Save: `drafter defaults --slots 3 --producer a="…" --producer b="…" …`.
-8. Open the gallery:
+   3. **Style references:** "Do you have a template or references whose style this work should follow (images, PDFs, HTML, PowerPoint/Keynote, or anything else)?" Either way the workspace uses a design library (`drafter lib init`).
+      - Yes → `drafter ref add <files…> [--name …]`, `drafter ref prep`, then analysis and integration ([references.md](references.md)). Formats other than the four prepared ones are analyzed by the agents directly.
+      - No → the UI agent builds a minimal library from the briefs before round 1 (step 8).
+   4. **UI agent:** which agent keeps the library consistent (use the `drafter agents` options, same wording as question 2, effort medium by default). Save: `drafter config set ui_agent "…"`.
+8. Build the library (right after setup when references were given; after the briefs exist when not): start the UI agent with `drafter lib prompt init` (first, reference analysts with `drafter ref prompt <name>`, one per reference, in parallel; skip them for one small reference). When it finishes, tell the user the library is in the gallery's **Library** space. **Do not ask the user to approve it**; move on. Relay any "Needs from user" items (for example a font that is not installed) and ask the user to provide them.
+9. Open the gallery:
    - live: start `drafter serve --open` as a background process. If a server for this workspace is already running it is reused (`serve --status` prints its URL; `serve --stop` stops it). Other workspaces may run their own servers at the same time on other ports.
    - file: `drafter gallery --open`.
    In both cases tell the user the file path `<workspace>/_gallery/index.html` too. PDF builds never need the server.
@@ -38,6 +43,9 @@ Write `pages/<id>/BRIEF.md` following [brief-format.md](brief-format.md). Put co
 
 ## 3. Running a round
 
+0. Before the round:
+   - Read new library activity: `drafter lib log --since-last` (prints `UI_LOG.md` entries you have not read and moves your cursor).
+   - If a theme was added since the last round and the user has not said where to use it, ask: "Use the new theme `<name>` for all work from now on?" A yes: `drafter theme default <name>`, and then ask about selected pages ([library.md](library.md) §9). Pass `--theme` to `round new` when the round should use a non-default theme.
 1. Slots and producers:
    - If the user said how many drafts and who produces each, use that for this round.
    - Otherwise use `drafter defaults` (the saved `round_defaults`).
@@ -49,21 +57,32 @@ Write `pages/<id>/BRIEF.md` following [brief-format.md](brief-format.md). Put co
    - Writes `PROMPT.md` and a pending `meta.json` per slot.
 3. Complete the round section: base and what to keep, the slot table (slot | producer | slot-specific instruction), user requests (verbatim, numbered), and anything that must not change.
 4. Hand each slot's `PROMPT.md` to its producer (`drafter prompt <page> <attempt>` prints it). Producers work in parallel; each touches only its own attempt folder.
-5. When producers finish: `drafter status <page>`.
+5. UI requests: a producer that reports "waiting for UI request #N" is waiting for the UI agent. If the producers cannot reach the UI agent themselves, pass only the number to it (`drafter lib prompt answer N`); do not judge the request yourself. Producers report to you only when their draft is done.
+6. When producers finish: `drafter status <page>`.
    - Every attempt: `build` ok, `REPORT.md` present, `meta.json` title/summary/producer filled.
    - Check that requested removals are gone and requested copy is present (`grep` in `index.html`).
    - A failed slot stays as `failed`; do not delete it. Re-run or report it.
-6. Report to the user (the live gallery picks up new builds on reload; run `drafter gallery` if you need to regenerate the file version):
+   - Collect "Questions" from each `REPORT.md` and ask the user in one batch.
+7. Close the round with the UI agent: `drafter lib prompt round-end <page>`. Then `drafter lib log --since-last` and include the library changes in your report.
+8. Report to the user (the live gallery picks up new builds on reload; run `drafter gallery` if you need to regenerate the file version):
    - the live gallery URL and the `_gallery/index.html` path,
    - a table: attempt, producer, one-line idea, check result (warnings included),
    - that you did not review images (unless `visual_review` is `agent`),
-   - any change you made to `rules/` or `shared/` this round.
+   - any change you made to `rules/` or `shared/` this round, and the library changes from `UI_LOG.md` (items added or changed, exceptions allowed, selected pages that now differ from the library).
 
 ## 4. Revision rounds
 
 - The user's pick becomes `--parent`. When they want elements of several drafts, choose one main parent and pass the others with `--ref`; say in the brief which element comes from which.
 - If the user corrects an earlier instruction ("I meant the whole footer, not just the title block"), write that correction explicitly in the new round section.
 - If an instruction applies to **every page** (a header format, a spacing rule), update `rules/` (and `shared/` if needed) first, then reference the rule in the brief. Ask whether already-selected pages should be updated; if yes, that is either a new round on those pages or an explicit in-place edit.
+
+## 4b. Library sheet rounds
+
+The user may ask to change library items, in chat or as gallery feedback on a sheet ("C03: smaller badge").
+1. Ask how many drafts and which agents, suggesting `round_defaults`, unless the user already said.
+2. `drafter round new <sheet> --target C03 [--target …] --slots N`, then hand out the prompts like a page round.
+3. When the user selects a sheet draft, start the UI agent with `drafter lib prompt apply <sheet> <attempt>`. If a page round is running, do it when that round ends.
+4. Report the new library rev and which selected pages now differ from the library.
 
 ## 5. Selecting
 
@@ -80,6 +99,7 @@ Use only when the user explicitly asks to change an existing draft without a new
 
 ## 7. Delivering
 
+- Before building, `drafter status --library` lists selected pages built with an older library rev. If there are any, ask the user whether to rebuild them with the current library (a rebuild may change their look).
 - `drafter deck build [<deck>]`. It refuses when a page has no selection and lists them; ask the user, or use `--allow-unselected` only if they agree (latest attempt is used and reported).
 - Previous deck files are archived automatically.
 - `--compress` re-encodes images (smaller file, lossy). Use when the user needs a size limit.
@@ -90,5 +110,9 @@ Use only when the user explicitly asks to change an existing draft without a new
 - `drafter export png --selected --out DIR` for loose slide images; `export html <page>/<attempt> --out DIR` for a single self-contained HTML file.
 
 ## 8. Asking questions
+
+**Default principle: when something is ambiguous or needs a judgment, ask the user** (batched, through you; producers and the UI agent never ask the user directly).
+
+**The one exception:** style values for the library (colors, sizes, spacing, radii, choosing a similar font) are decided by the analysts and the UI agent without asking and without marking them as guesses, so the user does not spend attention on template setup. Missing resources are not style values: if a required font or file is not available, ask the user to provide it.
 
 Ask the user, batched, whenever the answer changes the output: facts, scope of a vague instruction ("remove the bottom UI" — the title block or the whole footer?), whether a common rule applies retroactively, deck order, and anything you would otherwise invent. Do not fill gaps with plausible content.

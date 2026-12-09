@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Dict, List, Optional
 
 from . import state as st_mod
 from .brief import add_round, new_brief, render_template
-from .ids import SLOTS, VARIANT_RE, is_page_id, make_attempt, page_group, parse_attempt
+from .ids import SHEET_PREFIXES, SLOTS, VARIANT_RE, is_page_id, make_attempt, page_group, parse_attempt
 from .util import (ASSETS, DRAFTER_PY, SKILL_ROOT, DrafterError, copy_attempt_sources, file_lock, now_iso,
                    read_json, write_json_atomic, write_text_atomic)
 from .workspace import CONFIG, Workspace, parse_size
@@ -21,6 +23,7 @@ PROMPT_TEMPLATE = ASSETS / "prompt-template.md"
 # ---------- init ----------
 
 def init_workspace(target: Path, size: str, title: Optional[str], lang: str) -> dict:
+    from .library import scaffold
     target = target.resolve()
     if (target / CONFIG).exists():
         raise DrafterError("%s already exists; refusing to overwrite" % (target / CONFIG))
@@ -52,6 +55,9 @@ def init_workspace(target: Path, size: str, title: Optional[str], lang: str) -> 
         created.append(d + "/")
     write_json_atomic(target / "state.json", st_mod.empty_state())
     created.append("state.json")
+    cfg["library"] = {"enabled": True}
+    scaffold(Workspace(target, cfg))
+    created.append("library/")
     write_json_atomic(target / CONFIG, cfg)  # last: its presence marks a complete workspace
     created.append(CONFIG)
     return {"root": str(target), "size": cfg["size"], "title": cfg["title"], "lang": lang, "created": created}
@@ -62,7 +68,14 @@ def init_workspace(target: Path, size: str, title: Optional[str], lang: str) -> 
 def page_add(ws: Workspace, page: str, title: str) -> dict:
     if not is_page_id(page):
         raise DrafterError("invalid page ID %r: lowercase letters + two digits, e.g. s01 or p09" % page)
-    d = ws.page_dir(page)
+    with ws.edit_config():
+        if ws.library_enabled and page_group(page) in SHEET_PREFIXES:
+            raise DrafterError("page prefix %r is reserved for library sheets" % page_group(page))
+        return _page_add(ws, page, title)
+
+
+def _page_add(ws, page, title):
+    d = ws.pages_dir / page
     if d.exists():
         raise DrafterError("page %s already exists" % page)
     notes = []
@@ -79,8 +92,6 @@ def page_add(ws: Workspace, page: str, title: str) -> dict:
     (d / "refs").mkdir(parents=True)
     (d / "attempts").mkdir()
     write_text_atomic(d / "BRIEF.md", new_brief(page, title, ws.read_files))
-    if notes:
-        ws.save_config()
     return {"page": page, "title": title, "dir": str(d), "brief": str(d / "BRIEF.md"), "notes": notes}
 
 
@@ -120,12 +131,25 @@ def _new_meta(page: str, attempt: str, parent: Optional[str], refs: List[str],
     }
 
 
-def _seed_files(ws: Workspace, page: str, attempt: str, dst: Path, source: Optional[Path]) -> List[str]:
+def _seed_files(ws: Workspace, page: str, attempt: str, dst: Path, source: Optional[Path],
+                theme=None) -> List[str]:
     if source is not None:
-        return copy_attempt_sources(source, dst)
+        copied = copy_attempt_sources(source, dst)
+        if theme and (dst / "index.html").is_file():
+            _switch_theme(dst / "index.html", theme)
+        return copied
     values = {"lang": ws.lang, "page": page, "attempt": attempt}
     write_text_atomic(dst / "index.html", render_template(PAGE_TEMPLATE / "index.html", values))
     write_text_atomic(dst / "page.css", (PAGE_TEMPLATE / "page.css").read_text(encoding="utf-8"))
+    if theme:
+        html = dst / "index.html"
+        text = html.read_text(encoding="utf-8")
+        text = text.replace('<link rel="stylesheet" href="../../../../shared/styles/tokens.css">\n'
+                            '<link rel="stylesheet" href="../../../../shared/styles/base.css">',
+                            '<link rel="stylesheet" href="../../../../library/library.css">')
+        write_text_atomic(html, text)
+        _switch_theme(html, theme)
+        write_text_atomic(dst / "page.css", "/* Styles specific to this draft. */\n")
     (dst / "assets").mkdir(exist_ok=True)
     return ["index.html (skeleton)", "page.css (skeleton)", "assets/"]
 
@@ -161,6 +185,11 @@ def parse_producers(items: Optional[List[str]]) -> Dict[str, str]:
 
 def set_defaults(ws: Workspace, slots: Optional[int], producers: Dict[str, str], clear: bool) -> dict:
     """`defaults`: update drafter.json round_defaults (DESIGN §12.6). Returns the new value."""
+    with ws.edit_config():
+        return _update_defaults(ws, slots, producers, clear)
+
+
+def _update_defaults(ws, slots, producers, clear):
     from .workspace import validate_round_defaults
     rd = {} if clear else dict(ws.round_defaults)
     if slots is not None:
@@ -182,13 +211,21 @@ def set_defaults(ws: Workspace, slots: Optional[int], producers: Dict[str, str],
         ws.config["round_defaults"] = rd
     else:
         ws.config.pop("round_defaults", None)
-    ws.save_config()
     return rd
 
 
 def round_new(ws: Workspace, page: str, slots: Optional[int], parent: Optional[str], refs: List[str],
-              round_no: Optional[int] = None, producers: Optional[Dict[str, str]] = None) -> dict:
+              round_no: Optional[int] = None, producers: Optional[Dict[str, str]] = None,
+              theme=None, targets=None) -> dict:
+    from .library import theme_for
+    from .sheets import BASE, targets_for
     ws.require_page(page)
+    theme = theme_for(ws, theme)
+    sheet = ws.is_sheet(page)
+    targets = targets_for(ws, page, targets)
+    if sheet:
+        ws.require_attempt(page, BASE)
+        parent = parent or st_mod.selected(st_mod.load(ws.root), page) or BASE
     rd = ws.round_defaults
     slots_default = slots is None
     if slots is None:
@@ -225,18 +262,24 @@ def round_new(ws: Workspace, page: str, slots: Optional[int], parent: Optional[s
             os.mkdir(str(d))  # atomic: fails if another process got here first
             made.append(aid)
     # outside the round lock: fill the folders we own
-    src = ws.attempt_dir(page, parent) if parent else None
+    src = ws.attempt_dir(page, BASE if sheet else parent) if parent else None
     copied: List[str] = []
     by_slot = dict(rd.get("producers") or {})
     by_slot.update(producers or {})  # this round only; an empty value clears the default
     assigned = {aid: (by_slot.get(parse_attempt(aid).slot) or None) for aid in made}
     for aid in made:
         d = adir / aid
-        copied = _seed_files(ws, page, aid, d, src)
-        write_json_atomic(d / "meta.json", _new_meta(page, aid, parent, refs, assigned[aid]))
+        copied = _seed_files(ws, page, aid, d, src, theme)
+        meta = _new_meta(page, aid, parent, refs, assigned[aid])
+        if theme:
+            meta.update(theme=theme, ui_requests=[])
+        if sheet:
+            (d / "lib-patch").mkdir()
+            meta.update(targets=targets, sheet_items=ws.read_meta(page, BASE)[0].get("sheet_items", []))
+        write_json_atomic(d / "meta.json", meta)
     with st_mod.edit(ws.root) as st:
         fb = [] if appending else st_mod.open_feedback(st, page)
-        brief_action = add_round(ws.page_dir(page) / "BRIEF.md", round_no, made, parent, refs, fb, assigned)
+        brief_action = add_round(ws.page_dir(page) / "BRIEF.md", round_no, made, parent, refs, fb, assigned, theme)
         for f in fb:
             f["status"] = "applied"
             f["applied_in"] = "r%02d" % round_no
@@ -247,12 +290,50 @@ def round_new(ws: Workspace, page: str, slots: Optional[int], parent: Optional[s
             "dirs": [str(adir / a) for a in made]}
 
 
+class _PageRoot(HTMLParser):
+    pos = None
+    tag = None
+
+    def handle_starttag(self, tag, attrs):
+        if self.pos is None and "page" in (dict(attrs).get("class") or "").split():
+            self.pos = self.getpos()
+            self.tag = self.get_starttag_text()
+
+
+def _switch_theme(path, theme):
+    with path.open(encoding="utf-8", newline="") as stream:
+        text = stream.read()
+    root = _PageRoot()
+    root.feed(text)
+    if root.pos is None:
+        return
+    line, column = root.pos
+    offset = sum(len(x) for x in text.splitlines(keepends=True)[:line - 1]) + column
+    # Scan full attributes so occurrences inside other values are left alone.
+    attr = re.compile(r"""\s+([^\s=/>]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?""")
+    found = next((m for m in attr.finditer(root.tag) if m[1].lower() == "data-theme"), None)
+    value = ' data-theme="%s"' % theme
+    if found:
+        replacement = root.tag[:found.start()] + value + root.tag[found.end():]
+    else:
+        replacement = root.tag[:-1] + value + ">"
+    if replacement != root.tag:
+        write_text_atomic(path, text[:offset] + replacement + text[offset + len(root.tag):])
+
+
 def round_variant(ws: Workspace, page: str, variant: str, source: str,
-                  producers: Optional[Dict[str, str]] = None) -> dict:
+                  producers: Optional[Dict[str, str]] = None, theme=None, targets=None) -> dict:
+    from .library import theme_for
+    from .sheets import targets_for
     ws.require_page(page)
-    if not VARIANT_RE.match(variant or ""):
-        raise DrafterError("variant name must be lowercase letters/digits, e.g. full")
+    if not VARIANT_RE.fullmatch(variant or ""):
+        raise DrafterError("variant name must be lowercase letters/digits or kebab-case, e.g. theme-red")
     _check_refs(ws, page, [source], "--from")
+    src_meta, _ = ws.read_meta(page, source)
+    sheet = ws.is_sheet(page)
+    requested_theme = theme
+    theme = theme_for(ws, theme or src_meta.get("theme"))
+    targets = targets_for(ws, page, targets or src_meta.get("targets"))
     sp = parse_attempt(source)
     aid = make_attempt(sp.round, sp.slot, variant)
     d = ws.attempt_dir(page, aid)
@@ -260,9 +341,24 @@ def round_variant(ws: Workspace, page: str, variant: str, source: str,
         if d.exists():
             raise DrafterError("attempt %s/%s already exists" % (page, aid))
         os.mkdir(str(d))
-    copied = copy_attempt_sources(ws.attempt_dir(page, source), d)
+    src = ws.attempt_dir(page, source)
+    copied = copy_attempt_sources(src, d)
+    if requested_theme and (d / "index.html").is_file():
+        _switch_theme(d / "index.html", theme)
     assigned = (producers or {}).get(sp.slot) or None  # variants get a producer only when given
-    write_json_atomic(d / "meta.json", _new_meta(page, aid, source, [], assigned))
+    meta = _new_meta(page, aid, source, [], assigned)
+    if theme:
+        meta.update(theme=theme, ui_requests=[])
+    if sheet:
+        if (src / "lib-patch").is_dir():
+            shutil.copytree(src / "lib-patch", d / "lib-patch")
+        else:
+            (d / "lib-patch").mkdir()
+        meta.update(targets=targets, sheet_items=src_meta.get("sheet_items", []))
+    write_json_atomic(d / "meta.json", meta)
+    if theme:
+        with st_mod.edit(ws.root):
+            add_round(ws.page_dir(page) / "BRIEF.md", sp.round, [aid], source, [], [], {aid: assigned}, theme)
     write_text_atomic(d / "PROMPT.md", build_prompt(ws, page, aid))
     return {"page": page, "attempt": aid, "from": source, "seeded": copied, "dir": str(d),
             "assigned_producer": assigned}
@@ -311,6 +407,23 @@ def build_prompt(ws: Workspace, page: str, attempt: str) -> str:
         "drafter_py": str(DRAFTER_PY),
         "visual_review": vr,
     }
+    values["structure_block"] = ('Keep index.html as one <section class="page"> linking '
+                                 'tokens.css → base.css → page.css by relative path.')
+    values["library_block"] = ""
+    if ws.library_enabled:
+        from .library import load_catalog, theme_for
+        catalog = load_catalog(ws)
+        values.update(library_dir=ws.library_dir, skill_root=SKILL_ROOT,
+                      layout_vars=", ".join(catalog["layout_vars"]),
+                      theme=meta.get("theme") or theme_for(ws), targets=", ".join(meta.get("targets", [])))
+        prompts = ASSETS / "prompts"
+        values["library_block"] = render_template(prompts / "library-block.md", values)
+        if ws.is_sheet(page):
+            values["structure_block"] = "The build assembles index.html from the current library and your patch."
+            values["library_block"] += "\n" + render_template(prompts / "sheet-block.md", values)
+        else:
+            values["structure_block"] = ('Keep index.html as one <section class="page"> linking '
+                                         'library.css → page.css by relative path.')
     text = render_template(PROMPT_TEMPLATE, values)
     while "\n\n\n" in text:
         text = text.replace("\n\n\n", "\n\n")

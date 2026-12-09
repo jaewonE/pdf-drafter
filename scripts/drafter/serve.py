@@ -5,7 +5,7 @@ GET  /_gallery/ (index.html) -> gallery with <meta name="drafter-token"> injecte
 GET  /_gallery/data.js       -> fresh data with mode "live"
 GET  /api/data               -> the data object (mode "live")
 GET  /api/ping               -> {ok, workspace_root, title, version} (no token needed; DESIGN §12.7)
-POST /api/select {page, attempt, note} | /api/unselect {page}
+GET  /api/settings           -> current settings\nPOST /api/settings {key: value, ...}\nPOST /api/select {page, attempt, note} | /api/unselect {page}
 POST /api/feedback {page, attempt, text} | /api/feedback/dismiss {id}
 POST /api/export {kind: "pdf"|"zip_selected"|"zip_all", deck?} -> macOS save dialog, then write there.
      {ok:true, path, ...} | {ok:false, cancelled:true} | {ok:false, error, missing?}
@@ -34,8 +34,8 @@ from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
 from urllib.parse import unquote, urlsplit
 
-from . import TOOL_VERSION, actions
-from .gallery import build_data, data_js, write_gallery
+from . import TOOL_VERSION, actions, settings
+from .gallery import build_data, data_js, refresh_quiet, write_gallery
 from .util import DrafterError, file_lock, now_iso, write_json_atomic
 from .workspace import Workspace
 
@@ -95,7 +95,14 @@ def _str(d: dict, k: str, required: bool = True) -> Optional[str]:
     return v
 
 
+def _set_settings(ws, changes):
+    values = settings.set_settings(ws, changes)
+    warning = refresh_quiet(ws)
+    return {"settings": values, "warnings": [warning] if warning else []}
+
+
 POST_ROUTES: Dict[str, Callable[[Workspace, dict], dict]] = {
+    "/api/settings": _set_settings,
     "/api/select": lambda ws, d: actions.do_select(ws, _str(d, "page"), _str(d, "attempt"), _str(d, "note", False)),
     "/api/unselect": lambda ws, d: actions.do_unselect(ws, _str(d, "page")),
     "/api/feedback": lambda ws, d: actions.do_feedback_add(ws, _str(d, "page"), _str(d, "attempt"), _str(d, "text")),
@@ -176,9 +183,12 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             if not self._token_ok():
                 return self._err(403, "missing or wrong X-Drafter-Token")
-            if path == "/api/data":
+            if path in ("/api/data", "/api/settings"):
                 try:
-                    return self._json(200, build_data(self.server.ws, mode="live"))
+                    ws = Workspace.load(self.server.ws.root)
+                    data = (build_data(ws, mode="live") if path == "/api/data" else
+                            {"ok": True, "settings": settings.get_settings(ws)})
+                    return self._json(200, data)
                 except Exception as e:
                     return self._err(500, str(e))
             return self._err(404, "unknown endpoint")
@@ -187,7 +197,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(301, b"", "text/plain", {"Location": "/_gallery/"})
             return self._gallery_index()
         if path == "/_gallery/data.js":
-            body = data_js(build_data(self.server.ws, mode="live")).encode("utf-8")
+            body = data_js(build_data(Workspace.load(self.server.ws.root), mode="live")).encode("utf-8")
             return self._send(200, body, "text/javascript; charset=utf-8")
         f = self._resolve(path)
         if f is None or not f.exists():
@@ -238,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
                 result = do_export(self.server, body)
             else:
                 with self.server.write_lock:
-                    result = route(self.server.ws, body)
+                    result = route(Workspace.load(self.server.ws.root), body)
             out = {"ok": True}
             out.update(result)
             self._json(200, out)
@@ -258,7 +268,7 @@ def do_export(srv: DrafterServer, d: dict) -> dict:
     if kind not in EXPORT_KINDS:
         raise DrafterError("kind must be one of: %s" % ", ".join(EXPORT_KINDS))
     deck = _str(d, "deck", False)
-    ws = srv.ws
+    ws = Workspace.load(srv.ws.root)
     if not srv.export_lock.acquire(blocking=False):
         raise DrafterError("another export is in progress")
     try:
@@ -269,6 +279,7 @@ def do_export(srv: DrafterServer, d: dict) -> dict:
         if path is None:
             return {"ok": False, "cancelled": True}
         with srv.write_lock:
+            ws = Workspace.load(srv.ws.root)
             r = run_export(ws, kind, deck, path, log=lambda s: None)
         if kind == "pdf":
             from .gallery import refresh_quiet

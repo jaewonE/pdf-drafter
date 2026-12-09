@@ -98,6 +98,9 @@
     var counts = { overflow: 0, min_font: 0, blur: 0 };
 
     var pages = Array.prototype.slice.call(document.querySelectorAll(".page"));
+    if (opts.library_sheet) pages = pages.filter(function (page) {
+      return !page.parentElement.closest(".page");
+    });
     res.page_count = pages.length;
     var roots = pages.length ? pages : [document.body];
 
@@ -313,6 +316,44 @@
     } catch (e) {}
     performance.getEntriesByType("resource").forEach(function (e) { note(e.name); });
     res.resources = Array.from(urls).slice(0, LIMIT);
+    if (opts.library) {
+      var catalog = opts.library;
+      var findings = res.library = [];
+      function warn(kind, el, detail) {
+        findings.push({ kind: kind, selector: path(el), detail: detail });
+      }
+      pages.forEach(function (page) {
+        var template = page.getAttribute("data-template");
+        if (!template || !catalog.templates.includes(template)) {
+          warn("template", page, template ? "unknown template: " + template : "missing data-template");
+        }
+        page.querySelectorAll("[data-template]").forEach(function (inner) {
+          warn("template", inner, "use exactly one template on the page root");
+        });
+        page.querySelectorAll("[data-component]").forEach(function (el) {
+          var name = el.getAttribute("data-component");
+          if (!catalog.components.includes(name)) warn("component", el, "unknown component: " + name);
+        });
+        page.querySelectorAll("[data-slot]").forEach(function (slot) {
+          if (slot.hasAttribute("data-component")) return;
+          var naked = Array.from(slot.childNodes).some(function (node) {
+            if (node.nodeType === 3) return node.nodeValue.trim() !== "";
+            if (node.nodeType === 1) return !node.hasAttribute("data-component");
+            return false;
+          });
+          if (naked) warn("slot-content", slot, "slot content needs data-component");
+        });
+      });
+      var allowed = catalog.styles.map(function (href) { return new URL(href, location.href).href; });
+      document.querySelectorAll('link[rel~="stylesheet" i]').forEach(function (link) {
+        if (!allowed.includes(link.href)) warn("stylesheet", link, "unapproved stylesheet: " + link.getAttribute("href"));
+      });
+      catalog.color_candidates.forEach(function (item) {
+        if (item.words.some(function (word) { return CSS.supports("color", word); })) {
+          findings.push({ kind: item.kind, selector: item.selector, detail: item.detail });
+        }
+      });
+    }
     res.counts = counts;
     return res;
   };

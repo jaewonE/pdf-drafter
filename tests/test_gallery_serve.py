@@ -56,7 +56,7 @@ class GalleryDataTest(WorkspaceCase):
         for k in ("id", "round", "slot", "variant", "parent", "refs", "children", "title", "summary", "producer",
                   "created", "status", "build", "files", "report_text", "feedback"):
             self.assertIn(k, a)
-        self.assertEqual(set(a["files"]), {"html", "image", "image_hd", "pdf", "report"})
+        self.assertEqual(set(a["files"]), {"html", "standalone", "image", "image_hd", "pdf", "report"})
         self.assertEqual(a["files"]["html"], "../pages/s01/attempts/r01-a/index.html")
         self.assertIsNone(a["files"]["image"])
         self.assertEqual(a["files"]["report"], "../pages/s01/attempts/r01-a/REPORT.md")
@@ -391,7 +391,7 @@ class ServeProcessTest(WorkspaceCase):
         import os
         from helpers import run
         d = self.ws / ".drafter"
-        d.mkdir()
+        d.mkdir(exist_ok=True)
         f = d / "serve.json"
         port = self.free_port()
         f.write_text(json.dumps({"pid": 999999, "port": port, "url": "http://127.0.0.1:%d/" % port}))

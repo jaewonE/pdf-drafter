@@ -25,6 +25,8 @@ SRC_ATTR_RE = re.compile(r"""(\s(?:src|poster|href|xlink:href)\s*=\s*)("([^"]*)"
 SCRIPT_SRC_RE = re.compile(r"""<script\b([^>]*)\ssrc\s*=\s*("([^"]*)"|'([^']*)')([^>]*)>\s*</script>""", re.I)
 STYLE_BLOCK_RE = re.compile(r"(<style\b[^>]*>)(.*?)(</style>)", re.I | re.S)
 STYLE_ATTR_RE = re.compile(r"""(\sstyle\s*=\s*)("([^"]*)"|'([^']*)')""", re.I)
+SRCSET_RE = re.compile(r"""(\ssrcset\s*=\s*)("([^"]*)"|'([^']*)')""", re.I)
+SRCSET_CANDIDATE = re.compile(r"\s*,?\s*((?:data:\S+|[^\s,]+))([ \t]+[^,]*)?", re.I)
 CSS_URL_RE = re.compile(r"url\(\s*(['\"]?)(.*?)\1\s*\)", re.I | re.S)
 CSS_IMPORT_RE = re.compile(r"@import\s+(?:url\(\s*)?(['\"]?)([^'\")\s;]+)\1\s*\)?\s*([^;]*);", re.I)
 
@@ -77,8 +79,8 @@ def inline_css(text: str, base: Path, seen: Set[Path], missing: List[str]) -> st
     return CSS_URL_RE.sub(url, text)
 
 
-def inline_html(html_path: Path) -> Tuple[str, List[str]]:
-    base = html_path.parent
+def inline_html(html_path: Path, base: Optional[Path] = None) -> Tuple[str, List[str]]:
+    base = base or html_path.parent
     text = html_path.read_text(encoding="utf-8", errors="replace")
     missing: List[str] = []
 
@@ -126,7 +128,16 @@ def inline_html(html_path: Path) -> Tuple[str, List[str]]:
             return m.group(0)
         return '%s"%s"' % (m.group(1), _data_uri(p))
 
-    text = SRC_ATTR_RE.sub(src_attr, text)
+    def srcset(m: "re.Match") -> str:
+        value = m.group(3) if m.group(3) is not None else m.group(4)
+        candidates = []
+        for candidate in SRCSET_CANDIDATE.finditer(value):
+            url = candidate.group(1).rstrip(",")
+            path = _local(base, url)
+            candidates.append((_data_uri(path) if path else url) + (candidate.group(2) or ""))
+        return '%s"%s"' % (m.group(1), ", ".join(candidates)) if candidates else m.group(0)
+
+    text = SRCSET_RE.sub(srcset, SRC_ATTR_RE.sub(src_attr, text))
     return text, sorted(set(m for m in missing if m))
 
 

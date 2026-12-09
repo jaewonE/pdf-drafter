@@ -20,7 +20,8 @@
   var lang = "en";
   var state = {
     group: null, pageId: null, sort: "desc", openRounds: null,
-    list: [], idx: -1, view: "html", modalPage: null, modalId: null
+    list: [], idx: -1, view: "html", modalPage: null, modalId: null,
+    space: "slides", settings: false, settingsBack: "", slideId: null, currentStyle: false, previewTheme: ""
   };
 
   /* ---------- small helpers ---------- */
@@ -92,7 +93,11 @@
     return { w: Number(s.width) || 1920, h: Number(s.height) || 1080 };
   }
   function pages() { return (D && D.pages) || []; }
-  function findPage(id) { return pages().filter(function (p) { return p.id === id; })[0] || null; }
+  function sheets() { return (D && D.sheets) || []; }
+  function library() { return D && D.library; }
+  function findPage(id) { return pages().concat(sheets()).find(function (p) { return p.id === id; }) || null; }
+  function isSheet(p) { return sheets().includes(p); }
+  function spacePages() { return state.space === "library" ? sheets() : pages(); }
   function pageGroup(p) { return p.group || (p.id ? p.id.replace(/[0-9]+$/, "") : ""); }
   function groupIds() {
     var names = ws().groups || {};
@@ -150,7 +155,7 @@
   function available(a, v) {
     if (v === "report") return a.report_text != null || !!files(a).report;
     if (v === "image") return !!hdImage(a);
-    return !!files(a)[v];
+    return v === "html" ? !!(files(a).standalone || files(a).html) : !!files(a)[v];
   }
   function producerLine(a) {
     var pr = a.producer || {};
@@ -484,7 +489,8 @@
 
   /* ---------- hash: #<page> or #<page>/<attempt> ---------- */
   function parseHash() {
-    var raw = decodeURIComponent((location.hash || "").replace(/^#/, ""));
+    var raw;
+    try { raw = decodeURIComponent((location.hash || "").replace(/^#/, "")); } catch (_) { return null; }
     if (!raw) return null;
     var parts = raw.split("/").filter(Boolean);
     var p = findPage(parts[0]);
@@ -492,8 +498,9 @@
     return { page: p, attempt: parts[1] ? findAttempt(p, parts[1]) : null };
   }
   function writeHash() {
-    if (!state.pageId) return;
-    var s = "#" + (state.modalId && state.modalPage ? state.modalPage + "/" + state.modalId : state.pageId);
+    if (state.settings) return;
+    var s = "#" + (state.modalId && state.modalPage ? state.modalPage + "/" + state.modalId :
+      (state.pageId || (state.space === "library" ? "library" : "")));
     if (location.hash === s) return;
     try { history.replaceState(null, "", s); } catch (e) { location.hash = s; }
   }
@@ -521,6 +528,10 @@
     $("#gen").textContent = D && D.generated ? t("gen", { time: fmtTime(D.generated), version: D.tool_version || "" }) : "";
     var sz = size();
     document.documentElement.style.setProperty("--ar", sz.w + " / " + sz.h);
+    $("#spaces").hidden = !library() || state.settings;
+    if (state.settings) $("#groups").hidden = true;
+    setSeg("#spaces", "data-space", state.space);
+    $(".actions").hidden = state.settings || state.space === "library";
     renderExportState();
     if (stale) setStale(true, staleRoot); // re-translate the band after a language change
   }
@@ -528,7 +539,7 @@
   function renderGroups() {
     var box = $("#groups");
     box.replaceChildren();
-    var ids = groupIds();
+    var ids = state.space === "slides" && !state.settings ? groupIds() : [];
     box.hidden = ids.length === 0;
     ids.forEach(function (g) {
       var on = g === state.group;
@@ -541,10 +552,14 @@
   function renderNav() {
     var nav = $("#nav-pages");
     nav.replaceChildren();
-    if (!state.group) return;
-    nav.appendChild(h("div", { class: "nav-head" }, [h("div", { class: "nav-name", text: groupName(state.group) })]));
+    if (state.space === "slides" && !state.group) return;
+    var inLibrary = state.space === "library";
+    var heading = inLibrary ? h("button", { type: "button", class: "library-back",
+      text: t("spaces.library"), onclick: function () { changeSpace("library"); } }) :
+      h("div", { class: "nav-name", text: groupName(state.group) });
+    nav.appendChild(h("div", { class: "nav-head" }, [heading]));
     var ul = h("ul", { class: "nav-list" });
-    groupPages(state.group).forEach(function (p) {
+    (inLibrary ? orderedSheets() : groupPages(state.group)).forEach(function (p) {
       var on = p.id === state.pageId;
       var last = lastRound(p);
       var n = allAttempts(p).length;
@@ -556,7 +571,7 @@
       }, [
         h("span", { class: "nav-line" }, [
           h("b", { class: "nav-no", text: p.id }),
-          h("span", { class: "nav-title", text: p.title || "" }),
+          h("span", { class: "nav-title", text: inLibrary ? sheetLabel(p) : p.title || "" }),
           fb ? h("span", { class: "nav-fb", text: "●" + fb, title: t("nav.feedback", { n: fb }) }) : null,
           h("span", { class: "nav-st " + (p.selected ? "ok" : "none"), text: p.selected ? "✓" : "·",
             title: p.selected ? t("nav.selected", { id: p.selected }) : t("nav.unselected") })
@@ -571,11 +586,13 @@
   function renderPage() {
     var root = $("#page");
     root.replaceChildren();
+    root.classList.remove("library-view");
     var p = findPage(state.pageId);
+    if (!p && state.space === "library") { renderLibrary(root); return; }
     if (!p) { root.appendChild(h("p", { class: "empty", text: D ? t("page.none") : t("data.missing") })); return; }
 
     root.appendChild(h("div", { class: "page-head" }, [
-      h("h2", null, [p.id, p.title ? h("span", { class: "p-title", text: " " + p.title }) : null]),
+      h("h2", null, [p.id, p.title ? h("span", { class: "p-title", text: " " + (isSheet(p) ? sheetLabel(p) : p.title) }) : null]),
       p.brief ? h("a", { class: "brief-link", href: p.brief, target: "_blank", rel: "noopener", text: t("page.brief") }) : null
     ]));
     var fb = p.open_feedback || 0;
@@ -602,6 +619,58 @@
     orderedRounds(p).forEach(function (r) { list.appendChild(roundEl(p, r)); });
     root.appendChild(list);
   }
+
+  var SHEET_GROUPS = ["tpl", "cmp", "thm", "elm"];
+  function orderedSheets() {
+    return SHEET_GROUPS.flatMap(function (group) { return sheets().filter(function (p) { return pageGroup(p) === group; }); });
+  }
+  function sheetLabel(p) { return t("library." + pageGroup(p)); }
+
+  function renderLibrary(root) {
+    root.classList.add("library-view");
+    root.appendChild(h("div", { class: "page-head" }, [h("h2", { text: t("spaces.library") })]));
+    if (!sheets().length) {
+      root.appendChild(h("p", { class: "empty", text: t("library.empty") }));
+      return;
+    }
+    var primary = h("div", { class: "sheet-primary" });
+    root.appendChild(primary);
+    SHEET_GROUPS.forEach(function (group, index) {
+      var list = orderedSheets().filter(function (p) { return pageGroup(p) === group; });
+      if (!list.length) return;
+      var grid = h("div", { class: "sheet-grid" }, list.map(function (p) {
+        var a = findAttempt(p, p.selected || "r00-a") || allAttempts(p)[0];
+        return h("article", { class: "sheet-tile" }, [
+          a ? h("button", { class: "sheet-preview", type: "button",
+            "aria-label": t("card.open", { page: p.id, id: a.id }),
+            onclick: function () { openModal(p, a); } }, [
+            imageBox("thumb", a, p.id, t("card.noImage"))]) : null,
+          h("div", { class: "sheet-caption" }, [
+            h("b", { class: "mono", text: p.id }),
+            a && revisionDiffers(p, a) ? revisionBadge() : null,
+            h("button", { type: "button", class: "small", text: t("library.drafts"),
+              onclick: function () { selectPage(p); writeHash(); } })
+          ])
+        ]);
+      }));
+      var heading = t("library." + group);
+      if (index < 2) primary.appendChild(h("section", { class: "sheet-section" }, [h("h3", { text: heading }), grid]));
+      else {
+        var detail = h("details", { class: "sheet-section folded" }, [h("summary", { text: heading }), grid]);
+        detail.open = !!(state.folded && state.folded[group]);
+        detail.addEventListener("toggle", function () {
+          state.folded = state.folded || {};
+          state.folded[group] = detail.open;
+        });
+        root.appendChild(detail);
+      }
+    });
+  }
+
+  function revisionDiffers(p, a) {
+    return !!library() && isSel(p, a) && a.library_rev !== library().rev;
+  }
+  function revisionBadge() { return h("span", { class: "badge revision", text: t("library.differs") }); }
 
   function imageBox(cls, a, alt, emptyText) {
     var box = h("div", { class: cls });
@@ -639,6 +708,7 @@
         h("div", { class: "band-top" }, [
           h("span", { class: "badge sel", text: t("band.selected") }),
           h("b", { class: "mono", text: p.selected }),
+          a && revisionDiffers(p, a) ? revisionBadge() : null,
           a ? h("span", { class: "band-title", text: a.title || t("card.untitled") }) : null,
           offButton({ type: "button", class: "small band-unsel", text: t("act.unselect"), onclick: function () { askUnselect(p); } })
         ]),
@@ -705,6 +775,8 @@
       isSup(p, a) ? h("span", { class: "badge sup", text: t("badge.superseded") }) : null,
       failed(a) ? h("span", { class: "badge bad", text: t("badge.failed") }) : null,
       a.status === "pending" ? h("span", { class: "badge pend", text: t("badge.pending") }) : null,
+      a.status === "needs-ui" ? h("span", { class: "badge ui", text: t("status.needs-ui") }) : null,
+      revisionDiffers(p, a) ? revisionBadge() : null,
       fb ? h("span", { class: "badge fb", text: t("badge.feedback", { n: fb }), title: t("badge.feedback.title", { n: fb }) }) : null,
       errs.length ? h("span", { class: "badge err", text: t("badge.err", { n: errs.length }), title: t("badge.err.title", { list: errs.join(", ") }) }) : null,
       warns.length ? h("span", { class: "badge warn", text: t("badge.warn", { n: warns.length }), title: t("badge.warn.title", { list: warns.join(", ") }) }) : null
@@ -736,7 +808,7 @@
       isSel(p, a)
         ? h("span", { class: "act-done", text: t("act.selected") })
         : offButton({ type: "button", class: "small", text: t("act.select"), title: t("act.select.title"),
-          disabled: failed(a) || a.status === "pending" ? true : null,
+          disabled: failed(a) || a.status === "pending" || a.status === "needs-ui" ? true : null,
           onclick: function (e) { e.stopPropagation(); askSelect(p, a); } }),
       offButton({ type: "button", class: "small", text: t("act.feedback"), title: t("act.feedback.title"),
         onclick: function (e) { e.stopPropagation(); askFeedback(p, a); } })
@@ -752,7 +824,8 @@
           h("span", { class: "slot", text: (a.slot || "?").toUpperCase() + (a.variant ? "·" + a.variant : "") }),
           pr.model || pr.agent ? h("span", { class: "chip mono", text: pr.model || pr.agent }) : null,
           pr.effort ? h("span", { class: "chip", text: pr.effort }) : null
-        ].concat(badges(p, a), [h("span", { class: "status " + (failed(a) ? "failed" : a.status || ""), text: statusText(failed(a) ? "failed" : a.status) })])),
+        ].concat(badges(p, a), [a.status === "needs-ui" && !failed(a) ? null :
+          h("span", { class: "status " + (failed(a) ? "failed" : a.status || ""), text: statusText(failed(a) ? "failed" : a.status) })])),
         h("div", { class: "card-title", text: a.title || t("card.untitled") }),
         a.summary ? h("div", { class: "card-summary", text: a.summary }) : null,
         (b.errors || []).length ? h("div", { class: "card-summary errtext", text: b.errors.join(" · ") }) : null,
@@ -767,50 +840,87 @@
   /* ---------- navigation ---------- */
   function selectPage(p) {
     var changed = state.pageId !== p.id;
+    state.space = isSheet(p) ? "library" : "slides";
+    if (state.space === "slides") state.slideId = p.id;
     state.group = pageGroup(p);
     state.pageId = p.id;
     if (changed || !state.openRounds) state.openRounds = defaultOpenRounds(p);
+    renderTop();
     renderGroups();
     renderNav();
     renderPage();
     if (changed) window.scrollTo(0, 0);
   }
 
-  function applyHash(fallback) {
+  function changeSpace(space, updateHash = true) {
+    if (!$("#modal").hidden) closeModal();
+    state.space = space;
+    if (space === "slides") {
+      var previous = pages().find(function (page) { return page.id === state.slideId; }) || latestOf(pages());
+      if (previous) selectPage(previous);
+      else { state.pageId = null; state.group = null; }
+    } else {
+      state.pageId = null;
+      state.group = null;
+      state.openRounds = null;
+    }
+    if (updateHash) writeHash();
+    renderAll();
+  }
+
+  function applyHash() {
+    if (location.hash === "#settings") {
+      state.settings = true;
+      if (!$("#modal").hidden) closeModal();
+      renderAll();
+      $("#settings-title").focus();
+      return;
+    }
+    var wasSettings = state.settings;
+    state.settings = false;
     var tg = parseHash();
-    var p = tg ? tg.page : fallback;
-    if (!p) return;
-    if (p.id !== state.pageId) selectPage(p);
-    if (tg && tg.attempt) openModal(p, tg.attempt);
-    else if (!$("#modal").hidden) closeModal();
-    else writeHash();
+    if (tg) {
+      selectPage(tg.page);
+      if (tg.attempt) openModal(tg.page, tg.attempt);
+      else if (!$("#modal").hidden) closeModal();
+      renderAll();
+    } else {
+      changeSpace(library() && location.hash === "#library" ? "library" : "slides", false);
+    }
+    if (wasSettings && $("#modal").hidden) $("#settings-open").focus();
   }
 
   function renderAll() {
     applyStatic();
     renderTop();
-    if (!pages().length) {
-      state.pageId = null; state.group = null;
-      renderGroups(); renderNav(); renderPage();
-    } else {
-      var p = findPage(state.pageId) || latestOf(pages());
-      if (state.pageId && p.id !== state.pageId) state.openRounds = null;
-      // keep the expanded rounds across a refresh, but add new rounds to them
-      if (state.openRounds && p.id === state.pageId) {
-        var known = state.knownRounds || [];
-        rounds(p).forEach(function (r) { if (known.indexOf(r.round) < 0 && defaultOpenRounds(p).has(r.round)) state.openRounds.add(r.round); });
+    $("#layout").hidden = state.settings;
+    $("#settings").hidden = !state.settings;
+    if (state.settings) renderSettings();
+    else {
+      var p = spacePages().find(function (page) { return page.id === state.pageId; });
+      if (!p && state.space === "slides") p = latestOf(pages());
+      if (p) {
+        if (state.openRounds && p.id === state.pageId) {
+          var known = state.knownRounds || [];
+          rounds(p).forEach(function (r) {
+            if (!known.includes(r.round) && defaultOpenRounds(p).has(r.round)) state.openRounds.add(r.round);
+          });
+        }
+        selectPage(p);
+        state.knownRounds = rounds(p).map(function (r) { return r.round; });
+      } else {
+        state.pageId = null; state.group = null;
+        renderGroups(); renderNav(); renderPage();
       }
-      selectPage(p);
-      state.knownRounds = rounds(p).map(function (r) { return r.round; });
+      if (!$("#modal").hidden) {
+        var mp = findPage(state.modalPage);
+        var ma = mp && findAttempt(mp, state.modalId);
+        if (ma) openModal(mp, ma); else closeModal();
+      }
     }
     $("#size").value = document.documentElement.getAttribute("data-thumb");
     setSeg("#sort", "data-sort", state.sort);
     $("#lang").value = lang;
-    if (!$("#modal").hidden) {
-      var mp = findPage(state.modalPage);
-      var ma = mp && findAttempt(mp, state.modalId);
-      if (ma) openModal(mp, ma); else closeModal();
-    }
     syncTopHeight();
     document.dispatchEvent(new CustomEvent("pdg:render"));
   }
@@ -841,9 +951,167 @@
     if (save) store(KEY.lang, v);
   }
 
+  /* ---------- settings page ---------- */
+  function closeSettings() {
+    if (state.settingsBack && window.history.state && window.history.state.drafterSettings) {
+      history.back();
+    } else {
+      location.hash = state.settingsBack || (state.space === "library" ? "#library" : "#" + (state.pageId || ""));
+    }
+  }
+
+  function settingSection(label, rows) {
+    return h("section", { class: "settings-section" }, [
+      h("h3", { text: t(label) }), h("div", { class: "settings-grid" }, rows)
+    ]);
+  }
+
+  function configInstruction(key, value) {
+    var raw = typeof value === "string" ? value : JSON.stringify(value);
+    var args = key + (raw.startsWith("-") ? " -- " : " ") + sq(raw);
+    var line = "pdf-drafter: config set " + args;
+    var py = D && D.skill && D.skill.drafter_py;
+    if (!py) return line;
+    return line + "\ncd " + sq(ws().root) + " && python3 " + sq(py) + " config set " + args;
+  }
+
+  function settingInput(tag, attrs, key, value, read) {
+    var input = h(tag, attrs);
+    input.value = value == null ? "" : value;
+    input.addEventListener("input", function () {
+      state.settingsDraft = state.settingsDraft || {};
+      state.settingsDraft[key] = read(input);
+    });
+    return input;
+  }
+
+  function renderSettings() {
+    var form = $("#settings-form");
+    var original = (D && D.settings) || {};
+    var draft = state.settingsDraft || {};
+    var current = function (key, fallback) { return key in draft ? draft[key] : (original[key] ?? fallback); };
+
+    function field(key, label, control, get) {
+      return h("div", { class: "setting-row" + (isLive() ? "" : " read-only") }, [
+        h("label", { for: control.id, text: t(label) }),
+        h("div", { class: "setting-value" }, [control, isLive() ? null : offButton({
+          type: "button", text: t("settings.copy"), "aria-label": t("settings.copyField", { label: t(label) }),
+          onclick: function () { copyInstruction(configInstruction(key, get())); }
+        })])
+      ]);
+    }
+    function select(key, label, choices, fallback, typed) {
+      var id = "setting-" + key;
+      var el = h("select", { id: id }, choices.map(function (choice) {
+        return h("option", { value: choice[0], text: choice[1] });
+      }));
+      el.value = String(current(key, fallback));
+      var get = function () { return typed ? el.value === "true" : el.value; };
+      el.addEventListener("change", function () {
+        state.settingsDraft = state.settingsDraft || {};
+        state.settingsDraft[key] = get();
+      });
+      return field(key, label, el, get);
+    }
+    var rounds = current("round_defaults", {});
+    var slots = h("input", { id: "settings-slots", type: "number", min: 1, max: 26, step: 1,
+      placeholder: "1–26", inputmode: "numeric" });
+    slots.value = rounds.slots || "";
+    var producers = h("div", { class: "settings-producers" });
+    var roles = Object.assign({}, rounds.producers || {});
+    function roundValue() {
+      var value = {};
+      if (slots.value) value.slots = Number(slots.value);
+      if (Object.keys(roles).length) value.producers = roles;
+      return value;
+    }
+    function changeRounds() {
+      state.settingsDraft = state.settingsDraft || {};
+      state.settingsDraft.round_defaults = roundValue();
+    }
+    function producerInputs() {
+      var last = Object.keys(roles).reduce(function (index, name) { return Math.max(index, name.charCodeAt(0) - 96); }, 0);
+      var count = Math.max(1, Math.min(26, Number(slots.value) || 0), last);
+      producers.replaceChildren();
+      for (var index = 0; index < count; index++) {
+        const name = String.fromCharCode(97 + index);
+        var id = "setting-slot-" + name;
+        var text = h("input", { id: id, type: "text", value: roles[name] || "" });
+        text.addEventListener("input", function (e) {
+          if (e.target.value.trim()) roles[name] = e.target.value;
+          else delete roles[name];
+          changeRounds();
+        });
+        producers.appendChild(h("div", { class: "settings-producer" }, [
+          h("label", { for: id, text: t("settings.producer", { slot: name.toUpperCase() }) }), text
+        ]));
+      }
+    }
+    producerInputs();
+    slots.addEventListener("change", function () { changeRounds(); producerInputs(); });
+    var agent = settingInput("input", { id: "settings-ui-agent", type: "text" }, "ui_agent",
+      current("ui_agent", ""), function (el) { return el.value; });
+    var work = [
+      select("gallery_mode", "settings.gallery", [["live", t("settings.live")], ["file", t("settings.file")]], "live"),
+      field("round_defaults", "settings.slots", slots, roundValue),
+      h("div", { class: "settings-wide" }, [producers]),
+      field("ui_agent", "settings.uiAgent", agent, function () { return agent.value; })
+    ];
+    var themes = (library() || {}).themes || [];
+    var lib = [];
+    if (themes.length) lib.push(select("library.default_theme", "settings.theme",
+      themes.map(function (theme) { return [theme, theme]; }), (library() || {}).default_theme));
+    lib.push(select("checks.library", "settings.check", [["warn", t("settings.warn")], ["off", t("settings.off")]], "warn"));
+    lib.push(select("ui_visual_review", "settings.uiReview",
+      [["false", t("settings.off")], ["true", t("settings.on")]], false, true));
+    var review = [select("visual_review", "settings.reviewBy",
+      [["user", t("settings.user")], ["agent", t("settings.agent")]], "user")];
+    var refs = (D && D.references) || [];
+    var info = [["settings.title", ws().title], ["settings.size", size().w + " × " + size().h + " px"],
+      ["settings.root", ws().root], ["settings.version", D && D.tool_version],
+      ["settings.refs", refs.map(function (ref) { return ref.name; }).join(", ")],
+      ["settings.themes", themes.join(", ")]];
+    var nodes = [settingSection("settings.work", work)];
+    nodes.push(settingSection("spaces.library", lib));
+    nodes.push(settingSection("settings.review", review));
+    nodes.push(settingSection("settings.info", info.map(function (item) {
+      return h("div", { class: "setting-row" }, [h("span", { class: "setting-info-label", text: t(item[0]) }),
+        h("span", { class: "setting-info-value", text: item[1] || "—" })]);
+    })));
+    if (isLive()) nodes.push(h("button", { class: "primary", id: "settings-save", type: "submit", text: t("settings.save") }));
+    else nodes.unshift(h("p", { class: "settings-file-note", text: t("settings.fileNote") }));
+    form.replaceChildren.apply(form, nodes);
+  }
+
+  function saveSettings(e) {
+    e.preventDefault();
+    if (!isLive()) return;
+    if (stale) { toast(t("stale.blocked")); return; }
+    var original = (D && D.settings) || {};
+    var draft = state.settingsDraft || {};
+    var changes = {};
+    Object.keys(draft).forEach(function (key) {
+      if (JSON.stringify(draft[key]) !== JSON.stringify(original[key])) changes[key] = draft[key];
+    });
+    if (!Object.keys(changes).length) return;
+    var button = $("#settings-save");
+    button.disabled = true;
+    api("/api/settings", changes).then(function (result) {
+      if (!result || !result.ok) { toast(t("toast.error", { msg: errText(result) })); return; }
+      state.settingsDraft = {};
+      toast(t("toast.saved"));
+      return refreshData();
+    }).catch(function (err) { toast(t("toast.error", { msg: errText(err) })); })
+      .finally(function () { button.disabled = false; });
+  }
+
   /* ---------- viewer ---------- */
   function openModal(p, a) {
     var wasOpen = !$("#modal").hidden;
+    if (state.modalPage !== p.id || state.modalId !== a.id) {
+      state.currentStyle = false;
+      state.previewTheme = "";
+    }
     state.modalPage = p.id;
     state.list = flat(p);
     state.idx = state.list.indexOf(a);
@@ -890,7 +1158,8 @@
     $("#m-sub").textContent = [producerLine(a), statusText(failed(a) ? "failed" : a.status),
       b.pdf_bytes != null ? t("card.pdf", { size: fmtSize(b.pdf_bytes) }) : null, pos,
       isSel(p, a) ? t("badge.selected") : inLin(p, a) ? t("badge.lineage") : null,
-      isSup(p, a) ? t("badge.superseded") : null].filter(Boolean).join(" · ");
+      isSup(p, a) ? t("badge.superseded") : null,
+      revisionDiffers(p, a) ? t("library.differs") : null].filter(Boolean).join(" · ");
 
     var rel = $("#m-rel");
     rel.replaceChildren();
@@ -919,6 +1188,16 @@
     if (files(a).pdf) { pdf.href = files(a).pdf; pdf.removeAttribute("aria-disabled"); }
     else { pdf.removeAttribute("href"); pdf.setAttribute("aria-disabled", "true"); }
 
+    var switchStyle = $("#m-current"), themeSelect = $("#m-theme");
+    switchStyle.hidden = view !== "html" || !files(a).standalone || !files(a).html;
+    switchStyle.textContent = t(state.currentStyle ? "viewer.builtStyle" : "viewer.currentStyle");
+    switchStyle.title = t(state.currentStyle ? "viewer.builtStyle.tip" : "viewer.currentStyle.tip");
+    switchStyle.setAttribute("aria-pressed", state.currentStyle ? "true" : "false");
+    var themes = (library() || {}).themes || [];
+    themeSelect.hidden = view !== "html" || !isSheet(p) || pageGroup(p) === "thm" || themes.length < 2;
+    themeSelect.replaceChildren.apply(themeSelect, [h("option", { value: "", text: t("library.previewTheme") })]
+      .concat(themes.map(function (theme) { return h("option", { value: theme, text: theme }); })));
+    themeSelect.value = state.previewTheme;
     renderBody(a, view);
     renderFoot(p, a);
   }
@@ -934,7 +1213,9 @@
       body.appendChild(h("img", { class: "png-view", src: bust(hdImage(a)), alt: a.id }));
     } else if (view === "html") {
       var sz = size();
-      var frame = h("iframe", { src: files(a).html, title: a.id + " HTML", style: "width:" + sz.w + "px;height:" + sz.h + "px" });
+      var source = state.currentStyle ? files(a).html : files(a).standalone || files(a).html;
+      if (state.previewTheme && source) source += "?theme=" + encodeURIComponent(state.previewTheme);
+      var frame = h("iframe", { src: source, title: a.id + " HTML", style: "width:" + sz.w + "px;height:" + sz.h + "px" });
       body.appendChild(h("div", { class: "html-stage" }, [frame]));
       fitHtml();
     } else {
@@ -997,7 +1278,7 @@
         h("div", { class: "foot-h", text: t("viewer.selection") }),
         note,
         offButton({ type: "button", class: "primary", text: t("act.select"), title: t("act.select.title"),
-          disabled: failed(a) || a.status === "pending" ? true : null,
+          disabled: failed(a) || a.status === "pending" || a.status === "needs-ui" ? true : null,
           onclick: function () { askSelect(p, a, note.value.trim()); } })
       ]);
     }
@@ -1056,6 +1337,29 @@
     setSort(load(KEY.sort) || "desc", false);
     setLang(load(KEY.lang) || ws().lang || "en", false);
 
+    $("#spaces").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-space]");
+      if (b) changeSpace(b.dataset.space);
+    });
+    $("#settings-open").addEventListener("click", function () {
+      state.settingsBack = location.hash;
+      state.settingsDraft = {};
+      history.pushState({ drafterSettings: true }, "", "#settings");
+      applyHash();
+    });
+    $("#settings-close").addEventListener("click", closeSettings);
+    $("#settings-form").addEventListener("submit", saveSettings);
+    $("#m-current").addEventListener("click", function () {
+      state.currentStyle = !state.currentStyle;
+      if (!state.currentStyle) state.previewTheme = "";
+      show();
+    });
+    $("#m-theme").addEventListener("change", function (e) {
+      state.previewTheme = e.target.value;
+      state.currentStyle = !!state.previewTheme;
+      show();
+      $("#m-theme").focus();
+    });
     $("#groups").addEventListener("click", function (e) {
       var b = e.target.closest("[data-group]");
       if (!b) return;
@@ -1144,6 +1448,7 @@
         if (e.key === "Escape") { e.preventDefault(); closeDialog(); }
         return;
       }
+      if (state.settings && e.key === "Escape") { e.preventDefault(); closeSettings(); return; }
       if ($("#modal").hidden) return;
       if (isField(e.target)) {
         if (e.key === "Escape") e.target.blur();
@@ -1155,7 +1460,7 @@
       else if (e.key === "ArrowUp") { e.preventDefault(); moveRound(-1); }
       else if (e.key === "ArrowDown") { e.preventDefault(); moveRound(1); }
     });
-    window.addEventListener("hashchange", function () { if (pages().length) applyHash(null); });
+    window.addEventListener("hashchange", applyHash);
     bindTips();
     if (isLive()) {
       window.addEventListener("focus", checkServer);
@@ -1164,8 +1469,8 @@
     window.addEventListener("resize", function () { fitHtml(); syncTopHeight(); });
     syncTopHeight();
 
-    renderAll();
-    if (pages().length) applyHash(findPage(state.pageId));
+    applyHash();
+    if (!location.hash) writeHash();
     if (isLive()) refreshData().then(checkServer);
   }
 

@@ -20,17 +20,20 @@
     "type3_fonts": true,
     "external_requests": true,
     "blur_effects": "warn",
-    "gradient_alpha": "error"
+    "gradient_alpha": "error",
+    "library": "warn"
   },
   "visual_review": "user",
   "decks": {
     "main": {
       "title": "pdf-drafter example",
       "pages": [
-        "s01",
-        "s02"
+        "s01"
       ],
       "output": "deck.pdf"
     }
+  },
+  "library": {
+    "enabled": true
   }
 }

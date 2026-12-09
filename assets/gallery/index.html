@@ -11,6 +11,10 @@
   <div class="top-row">
     <h1><span class="brand">pdf-drafter</span><span class="ws-title" id="ws-title"></span></h1>
     <span class="mode-badge" id="mode-badge" tabindex="0" role="note"></span>
+    <div class="seg spaces" id="spaces" role="group" data-i18n-aria="spaces.label" hidden>
+      <button type="button" data-space="slides" data-i18n="spaces.slides"></button>
+      <button type="button" data-space="library" data-i18n="spaces.library"></button>
+    </div>
     <div class="groups" id="groups" role="tablist" data-i18n-aria="top.groups"></div>
     <div class="actions">
       <span class="ctl-group present-box" id="present-box" role="group" data-i18n-aria="present.group">
@@ -31,10 +35,25 @@
 </header>
 <div class="stale-band" id="stale" role="alert" hidden></div>
 
-<div class="layout">
+<div class="layout" id="layout">
   <aside id="nav" data-i18n-aria="nav.label">
     <div class="nav-pages" id="nav-pages"></div>
     <div class="nav-settings" id="nav-settings" role="group" data-i18n-aria="settings.label">
+      <button type="button" id="settings-open"><span aria-hidden="true">⚙</span><span data-i18n="settings.label"></span></button>
+      <div class="gen" id="gen"></div>
+    </div>
+  </aside>
+  <main id="page"></main>
+</div>
+
+<main class="settings-page" id="settings" hidden>
+  <div class="settings-head">
+    <h2 tabindex="-1" id="settings-title" data-i18n="settings.label"></h2>
+    <button type="button" id="settings-close" data-i18n="settings.close"></button>
+  </div>
+  <section class="settings-section">
+    <h3 data-i18n="settings.view"></h3>
+    <div class="view-settings">
       <span class="set-label" id="sort-label" data-i18n="top.sort"></span>
       <div class="seg set-ctl" id="sort" role="group" aria-labelledby="sort-label">
         <button type="button" data-sort="desc" data-i18n="sort.desc" data-i18n-title="sort.desc.title"></button>
@@ -52,11 +71,10 @@
         <option value="en" lang="en">English</option>
         <option value="ko" lang="ko">한국어</option>
       </select>
-      <div class="gen" id="gen"></div>
     </div>
-  </aside>
-  <main id="page"></main>
-</div>
+  </section>
+  <form id="settings-form"></form>
+</main>
 
 <div class="modal" id="modal" hidden>
   <div class="modal-backdrop" data-close></div>
@@ -74,6 +92,8 @@
         <button type="button" data-view="image">IMAGE</button>
         <button type="button" data-view="report">REPORT</button>
       </div>
+      <button type="button" id="m-current" class="small" hidden></button>
+      <select id="m-theme" hidden data-i18n-aria="library.previewTheme" data-i18n-title="library.previewTheme"></select>
       <a id="m-pdf" target="_blank" rel="noopener" data-i18n="viewer.openPdf"></a>
       <button type="button" class="close-btn" data-close data-i18n-title="viewer.close">✕</button>
     </div>

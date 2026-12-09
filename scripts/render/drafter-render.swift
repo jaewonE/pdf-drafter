@@ -14,6 +14,7 @@
 //   compress IN OUT [--quality 0.7] [--dpi 144] [--max-size 2400]
 
 import AppKit
+import CoreText
 import Foundation
 import PDFKit
 import Quartz
@@ -284,14 +285,15 @@ final class Renderer: NSObject, WKNavigationDelegate {
     let height: CGFloat
     let checkSource: String?
     let optsJSON: String
+    let referenceScript: String?
     var webView: WKWebView!
     var window: NSWindow!
     let started = Date()
     var finished = false
 
-    init(html: URL, root: URL, out: URL, png: URL?, png2x: URL? = nil, width: CGFloat, height: CGFloat, check: String?, opts: String) {
+    init(html: URL, root: URL, out: URL, png: URL?, png2x: URL? = nil, width: CGFloat, height: CGFloat, check: String?, opts: String, reference: String? = nil) {
         htmlURL = html; rootURL = root; outURL = out; pngURL = png; png2xURL = png2x
-        self.width = width; self.height = height; checkSource = check; optsJSON = opts
+        self.width = width; self.height = height; checkSource = check; optsJSON = opts; referenceScript = reference
     }
 
     func start() {
@@ -345,7 +347,51 @@ final class Renderer: NSObject, WKNavigationDelegate {
         return 1;
         """
         w.callAsyncJavaScript(wait, arguments: [:], in: nil, in: .page) { _ in
-            self.runCheck()
+            if let script = self.referenceScript {
+                self.renderReference(script)
+            } else {
+                self.runCheck()
+            }
+        }
+    }
+
+    func renderReference(_ script: String) {
+        webView.evaluateJavaScript(script + "\nJSON.stringify(window.__drafterReference());") { value, error in
+            guard let raw = value as? String, let data = raw.data(using: .utf8),
+                  var facts = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let boxes = facts.removeValue(forKey: "boxes") as? [[Double]] else {
+                fail("cannot inspect reference HTML: \(error?.localizedDescription ?? "invalid style data")")
+            }
+            let rects = boxes.isEmpty ? [CGRect(x: 0, y: 0, width: self.width, height: self.height)] :
+                boxes.map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]).integral }
+            self.captureReference(rects, at: 0, facts: facts, pages: [])
+        }
+    }
+
+    func captureReference(_ rects: [CGRect], at index: Int, facts: [String: Any], pages: [[String: Any]]) {
+        if index == rects.count {
+            var out = facts
+            out["page_sizes_px"] = pages
+            emit(out, code: 0)
+        }
+        let rect = rects[index]
+        let pdf = outURL.appendingPathComponent("reference.pdf")
+        let png = outURL.appendingPathComponent(String(format: "p%02d.png", index + 1))
+        let cfg = WKPDFConfiguration()
+        cfg.rect = rect
+        webView.createPDF(configuration: cfg) { result in
+            switch result {
+            case .failure(let err):
+                fail("cannot render HTML reference page \(index + 1): \(err.localizedDescription)")
+            case .success(let data):
+                do { try data.write(to: pdf) } catch { fail("cannot write reference PDF: \(error)") }
+                let output = rasterPDF(pdf, png, width: Int(self.width))
+                try? FileManager.default.removeItem(at: pdf)
+                let info: [String: Any] = ["file": png.lastPathComponent, "width": output["width"] ?? 0,
+                                           "height": output["height"] ?? 0,
+                                           "source_width": rect.width, "source_height": rect.height]
+                self.captureReference(rects, at: index + 1, facts: facts, pages: pages + [info])
+            }
         }
     }
 
@@ -443,10 +489,17 @@ func cmdRender(_ a: Args) -> Never {
     let timeout = a.num("timeout", 30)
     let opts = a.options["opts"] ?? "{}"
 
+    var reference: String? = nil
+    if let path = a.options["reference"] {
+        guard let script = try? String(contentsOfFile: path, encoding: .utf8) else {
+            fail("cannot read reference script: \(path)", code: 2)
+        }
+        reference = script
+    }
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
     let r = Renderer(html: html, root: root, out: out, png: png, png2x: png2x, width: CGFloat(w), height: CGFloat(h),
-                     check: check, opts: opts)
+                     check: check, opts: opts, reference: reference)
     DispatchQueue.main.async { r.start() }
     DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
         fail("render timed out after \(Int(timeout))s")
@@ -534,6 +587,24 @@ case "inspect": cmdInspect(rest)
 case "raster": cmdRaster(rest)
 case "merge": cmdMerge(rest)
 case "compress": cmdCompress(rest)
+case "fonts":
+    let families = CTFontManagerCopyAvailableFontFamilyNames() as? [String] ?? []
+    let postscriptNames = CTFontManagerCopyAvailablePostScriptNames() as? [String] ?? []
+    let installed = Set((families + postscriptNames).map { $0.lowercased() })
+    let found = rest.positional.filter { name in
+        if installed.contains(name.lowercased()) { return true }
+        // CoreText substitutes a font for unknown names. Check its names to
+        // distinguish an exact display/full-name match from that fallback.
+        let font = CTFontCreateWithName(name as CFString, 16, nil)
+        let aliases = [CTFontCopyFamilyName(font), CTFontCopyFullName(font),
+                       CTFontCopyPostScriptName(font), CTFontCopyDisplayName(font)].map { ($0 as String).lowercased() }
+        return aliases.contains(name.lowercased())
+    }
+    emit(["installed": found], code: 0)
+case "app-path":
+    guard let id = rest.positional.first else { fail("missing bundle identifier", code: 2) }
+    let path = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)?.path
+    emit(["path": path as Any? ?? NSNull()], code: 0)
 case "version": emit(["version": 1], code: 0)
 default: fail("unknown subcommand: \(sub)", code: 2)
 }

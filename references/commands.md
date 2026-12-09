@@ -75,6 +75,43 @@ cd '<root>' && python3 '<skill>/scripts/drafter.py' select p06 r07-a --note 'kee
 
 Other forms: `pdf-drafter: unselect p06`, `pdf-drafter: feedback p06 r07-a "…"`, `pdf-drafter: feedback dismiss f0001`. Export lines: `pdf-drafter: export pdf <deck>`, `pdf-drafter: export zip --selected`, `pdf-drafter: export zip --all`, each followed by the exact command.
 
+## Settings
+
+| Command | Notes |
+|---|---|
+| `drafter config get [key]` · `drafter config set <key> <value>` | Reads or writes a settable key (list in config.md). Values are validated; JSON values (`round_defaults`) are given as JSON. Same rules as the gallery's ⚙ Settings page. |
+
+`GET /api/settings` returns `{ok, settings}`. `POST /api/settings` takes an object keyed by the settable names, such as `{"checks.library":"off"}`. Both use `X-Drafter-Token`.
+
+## References
+
+| Command | Notes |
+|---|---|
+| `drafter ref add <file…> [--name N]` | Copies each file to `references/<name>/original.<ext>` (name from the file name when omitted, kebab-case, unique). |
+| `drafter ref prep [<name>]` | Prepares images, PDF, HTML and presentations into `pages/*.png` and `facts.json` (references.md §1). Other formats: prints that the agent analyzes them directly and exits 0. Presentations without a converter: exits 2 and asks for a PDF export. |
+| `drafter ref crop <name> <page> --rect x,y,w,h [--rect …]` | Crops regions of a prepared page (pixel coordinates of that PNG) into `<page>-1.png`, `<page>-2.png`… |
+| `drafter ref list` | References with format, pages, whether `facts.json` and `ANALYSIS.md` exist. |
+| `drafter ref prompt <name>` | Prints the analysis prompt for that reference. |
+
+## Library
+
+| Command | Notes |
+|---|---|
+| `drafter lib init [--theme NAME]` | Creates `library/` (empty catalog, token contract with the standard names, one empty theme, `library.css`), sets `library.enabled`. `init` does this for new workspaces. |
+| `drafter lib prompt init` · `answer <N>` · `apply <sheet> <attempt>` · `round-end <page>` | Prints the UI agent prompt for that task. |
+| `drafter lib request <page> <attempt> --reason "…"` | Writes `library/requests/<NNNN>.md` with the attempt's library warnings and the reason; sets meta `status: needs-ui` and appends the number to `ui_requests`. Prints the number. |
+| `drafter lib answer <N> --action use\|generalize\|define\|exception --note "…" [--items IDs]` | Appends the answer to the request file and a `UI_LOG.md` entry; `exception` also adds the attempt's warnings to `meta.exceptions` with the note; sets the attempt back to `pending`. |
+| `drafter lib snapshot --reason "…"` | Copies the library (without `.history/` and `sheets/`) to `.history/<stamp>/` and sets a new `rev`. |
+| `drafter lib sheet [<sheet>]` | Regenerates `library.css` and the catalog part of `LIBRARY.md`, assembles each sheet's base draft `r00-a` from `examples/`, and builds it. |
+| `drafter lib check` | Exit 1 when: an item's class is missing from the CSS or a CSS item class is not in `library.json`; an item lacks its example; a theme misses a token of the contract; a theme font is neither in `library/fonts/` nor installed; a template's layout or slots do not exist; a sheet build fails. |
+| `drafter lib apply <sheet> <attempt>` | Snapshots, merges the attempt's `lib-patch/` (rules for the target items' selectors replaced in their CSS files, example fragments replaced), sets a new rev, rebuilds sheets, runs the check. Lists conflicts instead of guessing. |
+| `drafter lib log [--since-last]` | Prints `UI_LOG.md`, or only the entries after the orchestrator's cursor (`.drafter/cursor-ui-log`), then moves the cursor. |
+| `drafter theme add <name> [--from <theme>]` · `theme list` · `theme default <name>` | Adds a theme (a copy of `--from`, or a skeleton with every token), lists themes, sets the default theme. Themes are never edited by `theme add` once created and are never deleted by the tool. |
+
+`round new` options with a library: `--theme NAME` (this round; default `library.default_theme`, recorded in meta and in the brief), `--target ID` (sheet rounds: items the slots may change; repeatable; required for sheets other than base drafts). `round new <page> --variant <name> --from <attempt> --theme NAME` makes a copy that only switches `data-theme`.
+
+`status --library` lists selected attempts whose `library_rev` differs from the current rev. `build` also writes `out/standalone.html` and records `meta.library_rev`; with a library it runs the `library` check (warnings only).
+
 ## In-place edits (only when the user explicitly asks)
 
 | Command | Notes |

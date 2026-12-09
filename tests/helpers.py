@@ -51,6 +51,7 @@ class WorkspaceCase(unittest.TestCase):
     """Creates a fresh workspace (16:9) with page s01 in a temp folder."""
 
     size = "16:9"
+    use_library = True
 
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="drafter-test-")).resolve()
@@ -58,6 +59,12 @@ class WorkspaceCase(unittest.TestCase):
         self.ws.mkdir()
         code, data, out = run(self.ws, "init", "--size", self.size, "--title", "Test")
         self.assertEqual(code, 0, out)
+        if not self.use_library:
+            config = self.ws / "drafter.json"
+            content = json.loads(config.read_text(encoding="utf-8"))
+            content.pop("library")
+            config.write_text(json.dumps(content), encoding="utf-8")
+            shutil.rmtree(self.ws / "library")
         code, data, out = run(self.ws, "page", "add", "s01", "Cover")
         self.assertEqual(code, 0, out)
 

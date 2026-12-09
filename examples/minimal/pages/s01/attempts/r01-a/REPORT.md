@@ -1,4 +1,3 @@
-# Left bar cover
+# Workshop agenda
 
-- Intent: Large two-line title with an accent word and a one-line lead, vertically centered.
-- Example draft shipped with pdf-drafter.
+The agenda template places the heading and objective components in separate slots.

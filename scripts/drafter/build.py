@@ -1,6 +1,7 @@
 """build: render, inspect, rasterize, judge (DESIGN §6)."""
 from __future__ import annotations
 
+import contextlib
 import re
 import time
 from html.parser import HTMLParser
@@ -9,7 +10,8 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from . import TOOL_VERSION
 from . import render as rnd
-from .util import CHECK_JS, DrafterError, human_bytes, now_iso, read_json, write_json_atomic
+from .util import CHECK_JS, DrafterError, file_lock, human_bytes, now_iso, read_json, rel_posix
+from .util import write_json_atomic, write_text_atomic
 from .workspace import Workspace, validate_meta
 
 EXTERNAL_RE = re.compile(r"^\s*(?:(?:https?|wss?):)?//", re.I)
@@ -20,7 +22,7 @@ CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 HD_PNG = "page@2x.png"  # 2x raster for the viewer, present mode and exports (DESIGN §12.5)
 
 CHECK_ORDER = ["meta", "render", "overflow", "single_page", "min_font_px", "type3_fonts", "external_requests",
-               "blur_effects", "gradient_alpha", "text_layer"]
+               "blur_effects", "gradient_alpha", "text_layer", "library", "standalone"]
 
 
 # ---------- static external URL scan ----------
@@ -225,8 +227,34 @@ def _count_msg(chk: dict, key: str) -> str:
 
 # ---------- build ----------
 
-def build_attempt(ws: Workspace, page: str, attempt: str, check_js: Path = CHECK_JS) -> dict:
+def build_attempt(ws: Workspace, page: str, attempt: str, check_js: Path = CHECK_JS, catalog=None) -> dict:
+    from .library import load_catalog
     adir = ws.require_attempt(page, attempt)
+    # Keep the inputs, built assets and revision coherent with tool-driven
+    # library changes and concurrent builds of the same attempt.
+    lock = file_lock(ws.runtime_dir / "config.lock", timeout=120) if ws.library_enabled else contextlib.nullcontext()
+    with lock, file_lock(adir / ".build.lock", timeout=120):
+        current = load_catalog(ws) if ws.library_enabled else None
+        if catalog is not None and current["rev"] != catalog["rev"]:
+            raise DrafterError("library changed during sheet generation; run lib sheet again", 1)
+        return _build_attempt(ws, page, attempt, adir, check_js, current)
+
+
+def _build_attempt(ws, page, attempt, adir, check_js, catalog):
+    from .export import inline_html
+    from .library_checks import css_candidates, library_result
+    from .sheets import assemble
+    meta, merr = ws.read_meta(page, attempt)
+    meta_problems = [merr] if merr else validate_meta(meta, page, attempt)
+    sheet = catalog is not None and ws.is_sheet(page)
+    skipped = []
+    if sheet and not meta_problems:
+        try:
+            skipped = assemble(ws, page, adir, meta, catalog)
+        except (DrafterError, ValueError) as exc:
+            raise DrafterError("%s/%s: %s" % (page, attempt, exc), 1)
+    if not (adir / "index.html").is_file():
+        raise DrafterError("%s has no index.html" % adir, 1)
     started = time.monotonic()
     out = adir / "out"
     out.mkdir(exist_ok=True)
@@ -234,13 +262,21 @@ def build_attempt(ws: Workspace, page: str, attempt: str, check_js: Path = CHECK
     for f in (pdf, png, png2x):
         if f.exists():
             f.unlink()
-    meta, merr = ws.read_meta(page, attempt)
-    meta_problems = [merr] if merr else validate_meta(meta, page, attempt)
-    if not (adir / "index.html").is_file():
-        raise DrafterError("%s has no index.html" % adir, 1)
     static_urls = static_scan(adir, ws.root)
     cfg = ws.checks
     opts = {"width": ws.width, "height": ws.height, "min_font_px": cfg.get("min_font_px") or 0}
+    findings = []
+    library_check = catalog is not None and not sheet and cfg.get("library", "warn") != "off"
+    if library_check:
+        findings, color_candidates = css_candidates(adir, catalog["layout_vars"])
+        opts["library"] = {
+            "templates": [item["name"] for item in catalog["items"] if item["kind"] == "template"],
+            "components": [item["name"] for item in catalog["items"] if item["kind"] == "component"],
+            "styles": [rel_posix(ws.library_dir / "library.css", adir), "page.css"],
+            "color_candidates": color_candidates,
+        }
+    if sheet:
+        opts["library_sheet"] = True
     try:
         render_res = rnd.render(adir / "index.html", pdf, png, ws.width, ws.height, ws.root, check_js, opts,
                                 out_png2x=png2x)
@@ -257,6 +293,22 @@ def build_attempt(ws: Workspace, page: str, attempt: str, check_js: Path = CHECK
     expected_pt = (ws.width * 0.75, ws.height * 0.75)
     exceptions = meta.get("exceptions") or [] if isinstance(meta.get("exceptions"), list) else []
     checks = judge(cfg, exceptions, render_res, insp, static_urls, meta_problems, expected_pt)
+    sheet_overflow = sheet and bool((render_res.get("check") or {}).get("overflow"))
+    if sheet_overflow and not cfg.get("overflow", True):
+        checks["overflow"] = {"status": "fail", "items": render_res["check"]["overflow"]}
+    if library_check:
+        findings += (render_res.get("check") or {}).get("library", [])
+        checks["library"] = library_result(findings, exceptions)
+    elif catalog is not None:
+        checks["library"] = {"status": "off", "items": []}
+    standalone = out / "standalone.html"
+    if catalog is not None and render_res.get("ok") and pdf.is_file():
+        html, missing = inline_html(adir / "index.html")
+        write_text_atomic(standalone, html)
+        if missing:
+            checks["standalone"] = {"status": "warn", "items": [{"detail": f} for f in missing]}
+    elif standalone.exists():
+        standalone.unlink()
     errors = [k for k in CHECK_ORDER if checks.get(k, {}).get("status") == "fail"]
     warnings = [k for k in CHECK_ORDER if checks.get(k, {}).get("status") == "warn"]
     ok = not errors
@@ -275,6 +327,13 @@ def build_attempt(ws: Workspace, page: str, attempt: str, check_js: Path = CHECK
         "png": None,
         "png_hd": None,
     }
+    if catalog is not None and standalone.is_file():
+        result["standalone"] = "out/standalone.html"
+        result["library_rev"] = catalog["rev"]
+    if skipped:
+        result["patch_skipped"] = skipped
+    if sheet:
+        result["sheet_overflow"] = sheet_overflow
     if insp:
         result["pdf"] = {k: insp.get(k) for k in ("pages", "size_pt", "bytes", "fonts", "images", "text_chars")}
         result["pdf"]["path"] = "out/page.pdf"
@@ -287,6 +346,12 @@ def build_attempt(ws: Workspace, page: str, attempt: str, check_js: Path = CHECK
     write_json_atomic(out / "build.json", result)
     if not merr:
         meta["status"] = "done" if ok else "failed"
+        if catalog is not None and standalone.is_file():
+            meta["library_rev"] = catalog["rev"]
+        if catalog is not None and meta.get("status") == "done":
+            from .ui_requests import pending_requests
+            if pending_requests(ws, meta):
+                meta["status"] = "needs-ui"
         ws.write_meta(page, attempt, meta)
     result["dir"] = str(adir)
     return result
@@ -351,8 +416,8 @@ def summary_lines(r: dict) -> List[str]:
         c = r["checks"].get(name)
         if not c or c["status"] in ("pass", "off"):
             continue
-        tag = "FAIL" if c["status"] == "fail" else "warn"
-        items = c.get("items") or []
+        tag = {"fail": "FAIL", "info": "info"}.get(c["status"], "warn")
+        items = c.get("items") or c.get("info") or []
         msg = c.get("message", "")
         lines.append("  %s %s: %d item(s) %s" % (tag, name, len(items), msg))
         for it in items[:8]:
@@ -365,6 +430,8 @@ def summary_lines(r: dict) -> List[str]:
                 lines.append("      - %s" % it)
         if len(items) > 8:
             lines.append("      … %d more (see out/build.json)" % (len(items) - 8))
+    for skipped in r.get("patch_skipped", []):
+        lines.append("  skipped: " + skipped)
     if r.get("pdf"):
         lines.append("  out: %s/out/page.pdf" % r.get("dir", ""))
     return lines

@@ -12,10 +12,17 @@ These rules apply to every draft. The workspace's own `rules/` files add design 
   <link rel="stylesheet" href="page.css">
   ```
   Override shared styles in `page.css`; never edit `shared/`.
+- **When the workspace has a design library** (`drafter.json` → `library.enabled`), link only the library and your own CSS, and follow [library.md](library.md):
+  ```html
+  <link rel="stylesheet" href="../../../../library/library.css">
+  <link rel="stylesheet" href="page.css">
+  <section class="page" data-theme="blue" data-template="title-4col"> … </section>
+  ```
+  Build the page from one template and components (`data-component`). `page.css` may only place and size things (using tokens and layout variables); it must not restyle library items or introduce colors, fonts or font sizes. Never edit `library/`; ask through `lib request` instead.
 - Do not include a check script; `build` injects its own.
 - Images go in `assets/` and are referenced relatively.
 - Fill `meta.json` → `title` (short name for the draft), `summary` (one sentence on the layout idea), `producer` (`agent`, `model`, `effort` as known). Leave other fields alone.
-- Write `REPORT.md`: layout intent; where each brief request is reflected; deviations and why; build result line; reusable components worth promoting to `shared/` ("shared candidates").
+- Write `REPORT.md`: layout intent; where each brief request is reflected; deviations and why; build result line; reusable components worth promoting to `shared/` ("shared candidates"; with a library, use `lib request` instead). Put questions for the user first, under "Questions".
 
 ## Build
 
@@ -41,3 +48,7 @@ Repeat until exit code 0. Do not open the rendered PNG/PDF unless the workspace 
 - Keep the number of font sizes on one page small (about four, excluding labels and captions).
 - Use semantic colors consistently and never rely on color alone; label it.
 - Placeholder text in references ("TODO", "Form A") is not real content. Use the brief's copy; if missing, say so in REPORT.md instead of inventing it.
+
+## Library warnings (when a library is enabled)
+
+`build` reports these as warnings, not failures: missing or unknown `data-template`, unknown `data-component`, slot content without `data-component`, literal colors / font families / font sizes, inline `style` other than layout variables, stylesheets other than `library/library.css` and `page.css`. Remove them with existing library items, or file a `lib request` and wait for the UI agent's answer. Do not finish with unexplained library warnings.

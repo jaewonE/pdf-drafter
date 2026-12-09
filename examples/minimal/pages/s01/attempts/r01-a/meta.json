@@ -11,9 +11,11 @@
     "model": "",
     "effort": ""
   },
-  "title": "Left bar cover",
-  "summary": "Large two-line title with an accent word and a one-line lead, vertically centered.",
+  "title": "Workshop agenda",
+  "summary": "A heading and an ordered workshop objective.",
   "created": "2026-12-08T13:46:12+09:00",
-  "status": "done",
-  "exceptions": []
+  "status": "pending",
+  "exceptions": [],
+  "theme": "blue",
+  "ui_requests": []
 }

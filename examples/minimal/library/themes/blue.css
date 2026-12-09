@@ -1,0 +1,19 @@
+[data-theme="blue"] {
+  --color-primary: #0b5394;
+  --color-primary-dark: #0b3158;
+  --color-accent: #2176ae;
+  --color-text: #18252f;
+  --color-muted: #4b5b6a;
+  --color-surface: #ffffff;
+  --color-line: #c9d4df;
+  --font-heading: Helvetica Neue, sans-serif;
+  --font-body: Helvetica Neue, sans-serif;
+  --size-title: 44px;
+  --size-h2: 28px;
+  --size-body: 20px;
+  --size-caption: 16px;
+  --gap: 16px;
+  --page-pad: 32px;
+  --radius-card: 12px;
+  --line-width: 2px;
+}

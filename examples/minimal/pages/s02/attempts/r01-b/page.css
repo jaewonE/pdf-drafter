@@ -1,3 +1,0 @@
-.page { display: grid; grid-template-columns: 1fr 900px; align-items: center; padding: 0 var(--space-5); gap: var(--space-5); }
-h1 { margin: 0; font-size: 96px; line-height: 1.08; font-weight: 800; }
-.loop { width: 900px; height: 640px; }

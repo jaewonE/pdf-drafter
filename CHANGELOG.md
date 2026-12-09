@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0 — 2026-12-09
+
+- Prepare style references from images, PDFs, local HTML and presentations.
+- Build drafts from a shared design library. Review themes, elements, components and templates in Library sheets and apply selected sheet proposals.
+- Preserve each build's HTML and styles. The gallery can switch to current styles and flags selected drafts built with an earlier library revision.
+- Edit workspace settings through the gallery or the CLI. Workspaces without a library keep their existing workflow.
+
 ## 1.2.0 — 2026-12-08
 
 - `agents` command: detects the Claude Code, Codex and Antigravity CLIs on PATH, their listed models and login state (free local commands only, no secrets printed), and suggests a slot mix across providers at effort medium.

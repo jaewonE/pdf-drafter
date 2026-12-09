@@ -46,6 +46,7 @@ class StaticScanTest(unittest.TestCase):
 
 @unittest.skipUnless(can_render(), "needs macOS + swiftc (set PDF_DRAFTER_SKIP_RENDER to skip)")
 class BuildTest(WorkspaceCase):
+    use_library = False  # The existing HTML fixtures use the d1 shared styles.
     def setUp(self) -> None:
         super().setUp()
         self.cli("round", "new", "s01", "--slots", "3")

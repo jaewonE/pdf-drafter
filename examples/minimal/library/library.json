@@ -1,0 +1,97 @@
+{
+  "format_version": 1,
+  "rev": "20261209T120000",
+  "tokens": [
+    "--color-primary",
+    "--color-primary-dark",
+    "--color-accent",
+    "--color-text",
+    "--color-muted",
+    "--color-surface",
+    "--color-line",
+    "--font-heading",
+    "--font-body",
+    "--size-title",
+    "--size-h2",
+    "--size-body",
+    "--size-caption",
+    "--gap",
+    "--page-pad",
+    "--radius-card",
+    "--line-width"
+  ],
+  "layout_vars": [
+    "--cols",
+    "--rows",
+    "--span"
+  ],
+  "themes": {
+    "blue": {
+      "file": "themes/blue.css"
+    }
+  },
+  "default_theme": "blue",
+  "items": [
+    {
+      "id": "E01",
+      "kind": "element",
+      "name": "number",
+      "class": "el-number",
+      "purpose": "Orders a series of entries.",
+      "example": "examples/E01-number.html"
+    },
+    {
+      "id": "E02",
+      "kind": "element",
+      "name": "rule",
+      "class": "el-rule",
+      "purpose": "Separates a title from its accompanying text.",
+      "example": "examples/E02-rule.html"
+    },
+    {
+      "id": "C01",
+      "kind": "component",
+      "name": "heading",
+      "class": "c-heading",
+      "purpose": "Names the subject of a page.",
+      "uses": [
+        "E02"
+      ],
+      "example": "examples/C01-heading.html"
+    },
+    {
+      "id": "C02",
+      "kind": "component",
+      "name": "objective",
+      "class": "c-objective",
+      "purpose": "Pairs an ordered item with a short description.",
+      "uses": [
+        "E01"
+      ],
+      "example": "examples/C02-objective.html"
+    },
+    {
+      "id": "L01",
+      "kind": "layout",
+      "name": "agenda",
+      "class": "layout-agenda",
+      "areas": [
+        "heading",
+        "main"
+      ],
+      "purpose": "A heading above the agenda body."
+    },
+    {
+      "id": "T01",
+      "kind": "template",
+      "name": "agenda",
+      "layout": "L01",
+      "slots": [
+        "heading",
+        "main"
+      ],
+      "purpose": "Introduces the purpose of a page and one agenda item.",
+      "example": "examples/T01-agenda.html"
+    }
+  ]
+}

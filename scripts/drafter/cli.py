@@ -122,13 +122,13 @@ def cmd_round(args) -> Result:
             raise DrafterError("--variant and --from go together")
         if args.parent or args.ref or args.round is not None or args.slots is not None:
             raise DrafterError("--variant cannot be combined with --parent, --ref, --round or --slots")
-        r = round_variant(ws, args.page, args.variant, args.source, producers)
+        r = round_variant(ws, args.page, args.variant, args.source, producers, args.theme, args.target)
         lines = ["created variant %s/%s from %s" % (r["page"], r["attempt"], r["from"]),
                  "  %s" % r["dir"], "  prompt: %s/PROMPT.md" % r["dir"]]
         if r["assigned_producer"]:
             lines.append("  producer: %s" % r["assigned_producer"])
         return r, lines, EXIT_OK
-    r = round_new(ws, args.page, args.slots, args.parent, args.ref or [], args.round, producers)
+    r = round_new(ws, args.page, args.slots, args.parent, args.ref or [], args.round, producers, args.theme, args.target)
     lines = ["round %d for %s: %s%s" % (r["round"], r["page"], ", ".join(r["attempts"]),
                                         "  (slot count from defaults)" if r["slots_from_defaults"] else "")]
     if any(r["producers"].values()):
@@ -201,7 +201,7 @@ def _build_targets(args) -> Tuple[Workspace, List[Tuple[str, str]], List[str]]:
         return ws, [(args.page, a) for a in ids], notes
     st = st_mod.load(ws.root)
     targets = []
-    for p in ws.page_ids(include_excluded=False):
+    for p in ws.draft_ids(include_excluded=False):
         if args.selected:
             a = st_mod.selected(st, p)
             if a and ws.attempt_dir(p, a).is_dir():
@@ -244,13 +244,32 @@ def cmd_build(args) -> Result:
 
 def cmd_status(args) -> Result:
     from .build import read_build
-    from .rounds import page_list
+    from .rounds import page_summary
+    from .ui_requests import count_open
     ws = _ws(args)
     st = st_mod.load(ws.root)
+    open_requests = count_open(ws, args.page)
+    if args.library:
+        from .library import load_catalog
+        catalog = load_catalog(ws) if ws.library_enabled else {}
+        rev = catalog.get("rev")
+        different = []
+        for page in ([args.page] if args.page else ws.draft_ids()):
+            ws.require_page(page)
+            aid = st_mod.selected(st, page)
+            if aid and rev:
+                built_rev = ws.read_meta(page, aid)[0].get("library_rev")
+                if built_rev != rev:
+                    different.append({"page": page, "attempt": aid, "library_rev": built_rev})
+        lines = ["library rev: %s" % rev] if rev else ["design library disabled"]
+        lines.extend("%s/%s · built with %s" % (a["page"], a["attempt"], a["library_rev"] or "no recorded revision")
+                     for a in different)
+        return {"library_rev": rev, "different": different, "open_ui_requests": open_requests}, lines, EXIT_OK
     if not args.page:
-        pages = page_list(ws)
+        pages = [page_summary(ws, st, p) for p in ws.page_ids()]
+        sheets = [page_summary(ws, st, p) for p in ws.sheet_ids()]
         lines = ["%s — %d pages, %dx%d px" % (ws.title, len(pages), ws.width, ws.height)]
-        for p in pages:
+        for p in pages + sheets:
             lines.append("  %-5s %-28s r%s  %2d attempts  %s%s" % (
                 p["page"], (p["title"] or "")[:28],
                 "%02d" % p["last_round"] if p["last_round"] is not None else "--", p["attempts"],
@@ -259,7 +278,10 @@ def cmd_status(args) -> Result:
         unselected = [p["page"] for p in pages if not p["selected"] and not p["excluded"]]
         if unselected:
             lines.append("not selected: %s" % ", ".join(unselected))
-        return {"title": ws.title, "pages": pages, "unselected": unselected}, lines, EXIT_OK
+        if ws.library_enabled:
+            lines.append("open UI requests: %d" % open_requests)
+        return {"title": ws.title, "pages": pages, "sheets": sheets, "unselected": unselected,
+                "open_ui_requests": open_requests}, lines, EXIT_OK
     page = args.page
     ws.require_page(page)
     sel = st_mod.selected(st, page)
@@ -300,7 +322,10 @@ def cmd_status(args) -> Result:
     fb = st_mod.open_feedback(st, page)
     for f in fb:
         lines.append("  ● %s on %s: %s" % (f["id"], f["attempt"], f["text"]))
+    if ws.library_enabled:
+        lines.append("open UI requests: %d" % open_requests)
     return {"page": page, "selected": sel, "attempts": attempts, "open_feedback": fb,
+            "open_ui_requests": open_requests,
             "superseded": st["superseded"].get(page, [])}, lines, EXIT_OK
 
 
@@ -514,6 +539,8 @@ def make_parser() -> argparse.ArgumentParser:
     a.add_argument("--round", type=int, help="add slots to this round number instead of starting the next one")
     a.add_argument("--variant")
     a.add_argument("--from", dest="source")
+    a.add_argument("--theme", metavar="NAME")
+    a.add_argument("--target", action="append", metavar="ID")
     s.set_defaults(fn=cmd_round)
 
     s = sub.add_parser("defaults", help="show or save round defaults: slot count and producer per slot")
@@ -538,6 +565,7 @@ def make_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("status", help="rounds, attempts, selections and open feedback")
     s.add_argument("page", nargs="?")
+    s.add_argument("--library", action="store_true")
     s.set_defaults(fn=cmd_status)
 
     s = sub.add_parser("select", help="record the selected attempt of a page")
@@ -612,6 +640,8 @@ def make_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("migrate", help="upgrade the workspace format (backs up first)")
     s.set_defaults(fn=cmd_migrate)
+    from .d2_cli import register
+    register(sub)
     return p
 
 
@@ -620,6 +650,9 @@ def _strip_global(argv: List[str]) -> Tuple[List[str], bool, Optional[str]]:
     i = 0
     while i < len(argv):
         a = argv[i]
+        if a == "--":
+            out.extend(argv[i:])
+            break
         if a == "--json":
             as_json = True
         elif a == "--workspace" and i + 1 < len(argv):

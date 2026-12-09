@@ -61,7 +61,14 @@ def ensure_helper(verbose: bool = False) -> Path:
         fd, tmp = tempfile.mkstemp(prefix="drafter-render.", dir=str(binp.parent))
         os.close(fd)
         try:
-            proc = subprocess.run([swiftc, "-O", "-o", tmp, str(SWIFT_SOURCE)],
+            # The full Xcode toolchain needs an SDK when invoked by absolute path.
+            command = [swiftc, "-O", "-o", tmp, str(SWIFT_SOURCE)]
+            if shutil.which("xcrun"):
+                sdk = subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"],
+                                     capture_output=True, text=True, timeout=60)
+                if sdk.returncode == 0 and sdk.stdout.strip():
+                    command[1:1] = ["-sdk", sdk.stdout.strip()]
+            proc = subprocess.run(command,
                                   capture_output=True, text=True, timeout=600)
             if proc.returncode != 0:
                 raise DrafterError("compiling drafter-render.swift failed:\n" + (proc.stderr or proc.stdout)[-4000:])

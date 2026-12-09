@@ -1,0 +1,11 @@
+.el-number {
+  display: inline-grid;
+  place-items: center;
+  inline-size: calc(3 * var(--gap));
+  aspect-ratio: 1;
+  background: var(--color-primary);
+  color: var(--color-surface);
+  font-family: var(--font-heading);
+  border-radius: var(--radius-card);
+}
+.el-rule { inline-size: calc(6 * var(--gap)); block-size: var(--line-width); background: var(--color-accent); }
