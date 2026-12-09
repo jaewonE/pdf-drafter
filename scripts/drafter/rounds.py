@@ -370,16 +370,16 @@ def build_prompt(ws: Workspace, page: str, attempt: str) -> str:
     meta, _ = ws.read_meta(page, attempt)
     pa = parse_attempt(attempt)
     adir = ws.attempt_dir(page, attempt)
-    read_first = [str(ws.root / f) for f in ws.read_files]
+    read_first = [(ws.root / f).as_posix() for f in ws.read_files]
     refs = meta.get("refs") or []
     parent = meta.get("parent")
     refs_line = ""
     if refs:
         refs_line = "- Reference attempts to borrow from (read only): " + ", ".join(
-            str(ws.attempt_dir(page, r)) for r in refs) + "\n"
+            ws.attempt_dir(page, r).as_posix() for r in refs) + "\n"
     page_refs = ws.page_dir(page) / "refs"
     if page_refs.is_dir() and any(page_refs.iterdir()):
-        refs_line += "- User-provided originals (read only): %s/\n" % page_refs
+        refs_line += "- User-provided originals (read only): %s/\n" % page_refs.as_posix()
     contents = []
     for name in ("index.html", "page.css", "assets/"):
         if (adir / name.rstrip("/")).exists():
@@ -390,7 +390,7 @@ def build_prompt(ws: Workspace, page: str, attempt: str) -> str:
     else:
         vr = "Do not open rendered images (out/page.png, out/page.pdf): visual review is done by the user."
     values = {
-        "workspace": str(ws.root),
+        "workspace": ws.root,
         "page": page,
         "page_title": ws.page_title(page) or "untitled",
         "attempt": attempt,
@@ -398,13 +398,13 @@ def build_prompt(ws: Workspace, page: str, attempt: str) -> str:
         "width": ws.width,
         "height": ws.height,
         "read_first": "\n".join("- " + f for f in read_first) if read_first else "- (no workspace rule files)",
-        "brief": str(ws.page_dir(page) / "BRIEF.md"),
+        "brief": ws.page_dir(page) / "BRIEF.md",
         "round": pa.round,
         "refs_line": refs_line,
-        "attempt_dir": str(adir),
-        "page_rules": str(SKILL_ROOT / "references" / "page-rules.md"),
+        "attempt_dir": adir,
+        "page_rules": SKILL_ROOT / "references" / "page-rules.md",
         "contents": "%s (%s)" % (", ".join(contents) or "nothing", source),
-        "drafter_py": str(DRAFTER_PY),
+        "drafter_py": DRAFTER_PY,
         "visual_review": vr,
     }
     values["structure_block"] = ('Keep index.html as one <section class="page"> linking '

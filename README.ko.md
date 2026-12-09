@@ -13,10 +13,11 @@
 
 ## 요구사항
 
-- macOS 11 이상
-- Xcode Command Line Tools (`xcode-select --install`). `python3`(3.9 이상)와 `swiftc`가 여기 들어 있습니다.
+- macOS 11 이상 또는 Windows 10/11 (**Windows는 실기 검증 전까지 실험 단계**입니다).
+- Python 3.9 이상. macOS는 Command Line Tools의 `python3`(`xcode-select --install`)이면 됩니다. Windows는 python.org 설치본을 쓰고 명령을 `py -3`로 실행합니다.
+- Chromium 계열 브라우저: Google Chrome, Microsoft Edge(Windows 기본 설치) 또는 Chromium. 쪽은 이 브라우저를 창 없이(headless) 임시 프로필로 띄워 렌더링합니다. 사용자의 브라우저 프로필은 쓰지 않습니다.
 
-그 밖에는 필요 없습니다. 쪽은 macOS WebKit으로 렌더링합니다. 렌더링을 맡는 작은 Swift 도우미는 처음 쓸 때 소스에서 컴파일됩니다. 빌드할 때 Chrome, Node, pip 패키지, 네트워크가 필요 없습니다.
+그 밖에는 필요 없습니다. 빌드할 때 Node, pip 패키지, 네트워크가 필요 없습니다. PDF 합본과 검사는 스킬에 들어 있는 [pypdf](https://pypi.org/project/pypdf/)를 씁니다. 선택: 프레젠테이션 레퍼런스를 읽으려면 PowerPoint, Keynote(macOS) 또는 LibreOffice. `drafter.py doctor`로 모두 확인할 수 있습니다.
 
 ## 설치
 
@@ -56,7 +57,8 @@ ln -s ~/.agents/skills/pdf-drafter ~/.gemini/config/skills/pdf-drafter     # Ant
 에이전트는 스킬에 들어 있는 스크립트를 실행합니다. 직접 실행해도 됩니다.
 
 ```bash
-python3 ~/.agents/skills/pdf-drafter/scripts/drafter.py status
+python3 ~/.agents/skills/pdf-drafter/scripts/drafter.py status      # macOS
+py -3 "%USERPROFILE%/.agents/skills/pdf-drafter/scripts/drafter.py" status   # Windows
 ```
 
 ## 스타일 레퍼런스와 설정
@@ -73,7 +75,7 @@ python3 ~/.agents/skills/pdf-drafter/scripts/drafter.py status
 
 처음 설정할 때 갤러리 모드, 라운드당 시안 수와 슬롯별 담당, 스타일 레퍼런스, 라이브러리 담당을 정합니다. 갤러리는 저장된 모드로 엽니다. 기본값인 라이브 모드는 127.0.0.1에서 실행되며, 여러 프로젝트에서 동시에 열 수 있습니다.
 
-- **live**(주소로 연 경우): *확정*과 *피드백*이 바로 저장됩니다. **내보내기 ▾**로 deck PDF, 확정 이미지 Zip, 모든 버전 이미지 Zip을 저장하며, 매번 macOS 저장 창이 위치를 묻습니다.
+- **live**(주소로 연 경우): *확정*과 *피드백*이 바로 저장됩니다. **내보내기 ▾**로 deck PDF, 확정 이미지 Zip, 모든 버전 이미지 Zip을 저장하며, 매번 저장 창이 위치를 묻습니다(저장 창을 쓸 수 없는 환경에서는 브라우저가 파일을 내려받습니다).
 - **파일**(`_gallery/index.html`): 읽기 전용이며, 제목 옆에 "파일 모드 · 읽기 전용" 배지가 보입니다. 확정·피드백·내보내기 버튼은 비활성으로 표시됩니다. 마우스를 올리면 설명이 나오고, 누르면 에이전트에게 붙여 넣을 문장을 복사합니다. PDF는 갤러리가 열려 있든 아니든 에이전트에게 요청하거나 `drafter.py export pdf` / `deck build`로 언제든 만들 수 있습니다.
 
 상단에서 **슬라이드**와 **라이브러리**를 전환할 수 있습니다. 사이드바에는 쪽 또는 시트 목록과 하단 **⚙ 설정** 버튼이 있습니다. 시안에서 HTML·이미지(2배)·보고서를 볼 수 있습니다. 라이브러리 시안의 HTML은 빌드 당시 스타일로 열리며, 보기 창에서 현재 스타일로 전환할 수 있습니다.
@@ -106,3 +108,5 @@ _gallery/         생성된 갤러리
 ## 라이선스
 
 GPL-3.0. [LICENSE](LICENSE)를 보세요.
+
+`scripts/drafter/_vendor/`에 들어 있는 외부 코드는 각자의 라이선스를 따릅니다: pypdf 6.21.4(BSD-3-Clause, `_vendor/pypdf/LICENSE`), typing_extensions 4.16.0(PSF-2.0, `_vendor/typing_extensions.LICENSE`). `_vendor/README.md`를 보세요.

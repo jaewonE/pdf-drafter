@@ -1,5 +1,5 @@
 {
-  "format_version": 1,
+  "format_version": 2,
   "title": "",
   "size": {"width": 1920, "height": 1080},
   "lang": "en",
@@ -12,8 +12,7 @@
     "min_font_px": 16,
     "type3_fonts": true,
     "external_requests": true,
-    "blur_effects": "warn",
-    "gradient_alpha": "error"
+    "blur_effects": "warn"
   },
   "visual_review": "user",
   "decks": {

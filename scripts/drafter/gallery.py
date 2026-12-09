@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -62,7 +63,10 @@ def attempt_entry(ws: Workspace, st: dict, page: str, aid: str) -> dict:
     if b:
         entry["build"] = {"ok": bool(b.get("ok")), "warnings": list(b.get("warnings") or []),
                           "errors": list(b.get("errors") or []),
-                          "pdf_bytes": (b.get("pdf") or {}).get("bytes"), "built_at": b.get("built_at")}
+                          "pdf_bytes": (b.get("pdf") or {}).get("bytes"), "built_at": b.get("built_at"),
+                          # engine: chrome/edge/chromium, or webkit for builds before 3.0 (DESIGN §14.3)
+                          "engine": str(b.get("engine") or "webkit"), "engine_version": b.get("engine_version") or "",
+                          "os": b.get("os") or ""}
     return entry
 
 
@@ -124,7 +128,7 @@ def build_data(ws: Workspace, mode: str = "static") -> dict:
         "generated": now_iso(),
         "workspace": {"title": ws.title, "root": str(ws.root), "size": {"width": ws.width, "height": ws.height},
                       "lang": ws.lang, "groups": ws.groups, "gallery_mode": ws.gallery_mode},
-        "skill": {"drafter_py": str(DRAFTER_PY)},
+        "skill": {"drafter_py": DRAFTER_PY.as_posix(), "python": Path(sys.executable).as_posix()},
         "mode": mode,
         "decks": decks,
         "pages": [page_entry(ws, st, p) for p in ws.page_ids(include_excluded=False)],

@@ -22,7 +22,7 @@ CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 HD_PNG = "page@2x.png"  # 2x raster for the viewer, present mode and exports (DESIGN §12.5)
 
 CHECK_ORDER = ["meta", "render", "overflow", "single_page", "min_font_px", "type3_fonts", "external_requests",
-               "blur_effects", "gradient_alpha", "text_layer", "library", "standalone"]
+               "blur_effects", "text_layer", "library", "standalone"]
 
 
 # ---------- static external URL scan ----------
@@ -189,13 +189,26 @@ def judge(checks_cfg: dict, exceptions: List[dict], render_res: Optional[dict], 
         put("single_page", checks_cfg.get("single_page", True), sp_items)
         mf = checks_cfg.get("min_font_px", 16)
         put("min_font_px", bool(mf), chk.get("min_font") or [], message=("below %spx" % mf) if mf else "")
-        t3 = []
+        t3, t3_vector = [], []
         for f in (insp or {}).get("fonts", []):
             if f.get("subtype") == "Type3":
-                t3.append({"detail": "Type 3 font %s" % f.get("name")})
+                if f.get("type3_kind") == "vector" and f.get("to_unicode"):
+                    t3_vector.append({"detail": "Type 3 font %s with vector outlines (text stays selectable)"
+                                                % f.get("name")})
+                else:
+                    why = "bitmap glyphs (e.g. color emoji)" if f.get("type3_kind", "bitmap") == "bitmap" \
+                        else "no text mapping (ToUnicode)"
+                    t3.append({"detail": "Type 3 font %s: %s" % (f.get("name"), why)})
             elif not f.get("embedded"):
                 t3.append({"detail": "font not embedded: %s (%s)" % (f.get("name"), f.get("subtype"))})
-        put("type3_fonts", checks_cfg.get("type3_fonts", True), t3)
+        if t3 or not t3_vector:
+            put("type3_fonts", checks_cfg.get("type3_fonts", True), t3 + t3_vector)
+        else:
+            # A system font the browser cannot embed: fine in the PDF, but use a local font file
+            # (library/fonts/) so the page looks the same on every computer and OS. DESIGN §14.3
+            put("type3_fonts", checks_cfg.get("type3_fonts", True), t3_vector, level="warn",
+                message="a system font was written as Type 3 outlines: use a local font file (library/fonts/); "
+                        "system fonts may look different on another OS")
         ext = [{"detail": "%s: %s" % (s["where"], s["url"])} for s in static_urls]
         ext += [{"detail": "runtime request: %s" % b} for b in render_res.get("blocked") or []]
         seen = {s["url"] for s in static_urls}
@@ -204,10 +217,6 @@ def judge(checks_cfg: dict, exceptions: List[dict], render_res: Optional[dict], 
         be = checks_cfg.get("blur_effects", "warn")
         put("blur_effects", be != "off", chk.get("blur") or [], level="error" if be == "error" else "warn",
             message=_count_msg(chk, "blur"))
-        ga = checks_cfg.get("gradient_alpha", "error")
-        put("gradient_alpha", ga != "off", chk.get("gradient_alpha") or [], level="error" if ga == "error" else "warn",
-            message=(_count_msg(chk, "gradient_alpha") or "WebKit PDF drops gradient alpha (transparent becomes black)")
-            if chk.get("gradient_alpha") else "")
         tl = []
         if insp and (chk.get("text_chars") or 0) > 0 and (insp.get("text_chars") or 0) == 0:
             tl.append({"detail": "page has %d visible characters but the PDF has no extractable text"
@@ -326,6 +335,9 @@ def _build_attempt(ws, page, attempt, adir, check_js, catalog):
         "pdf": None,
         "png": None,
         "png_hd": None,
+        "engine": render_res.get("engine"),
+        "engine_version": render_res.get("engine_version"),
+        "os": render_res.get("os"),
     }
     if catalog is not None and standalone.is_file():
         result["standalone"] = "out/standalone.html"
@@ -358,15 +370,17 @@ def _build_attempt(ws, page, attempt, adir, check_js, catalog):
 
 
 def ensure_hd_png(ws: Workspace, page: str, attempt: str) -> Optional[Path]:
-    """out/page@2x.png, rasterized from out/page.pdf if an older build did not make it."""
-    out = ws.attempt_dir(page, attempt) / "out"
+    """out/page@2x.png. An older build without it gets a 2x screenshot of the attempt's HTML
+    (the PDF is not rasterized any more; DESIGN §14.2)."""
+    adir = ws.attempt_dir(page, attempt)
+    out = adir / "out"
     hd, pdf = out / HD_PNG, out / "page.pdf"
     if hd.is_file() and (not pdf.is_file() or hd.stat().st_mtime >= pdf.stat().st_mtime - 0.001):
         return hd
     if not pdf.is_file():
         return None
-    r = rnd.raster(pdf, hd, ws.width * 2)
-    if not r.get("png") or not hd.is_file():
+    r = rnd.screenshot(adir / "index.html", hd, ws.width, ws.height, ws.root, scale=2)
+    if not r.get("ok") or not hd.is_file():
         raise DrafterError("cannot make %s for %s/%s: %s" % (HD_PNG, page, attempt, r.get("error")), 1)
     return hd
 

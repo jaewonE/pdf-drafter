@@ -12,7 +12,7 @@ COLOR = re.compile(r"(?<![\w-])#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|okl
 WORD = re.compile(r"(?<![\w-])[-_a-zA-Z][-\w]*")
 FONT_SIZE = re.compile(r"(?:\d*\.?\d+(?:%|[a-z]{2,})|\b(?:xx?-small|small|medium|large|xx?-large|smaller|larger|xxx-large)\b)", re.I)
 GLOBAL = {"inherit", "initial", "revert", "revert-layer", "unset"}
-# Bare color names are checked by WebKit with CSS.supports(). These property
+# Bare color names are checked by the browser with CSS.supports(). These property
 # families can take color keywords without referring to a named asset or font.
 COLOR_PROPERTIES = re.compile(r"^(?:--|color$|background|border|outline|fill$|stroke$|stop-color$|flood-color$"
                               r"|lighting-color$|text-(?:shadow|decoration|emphasis)|box-shadow|caret-color$"

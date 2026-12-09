@@ -3,7 +3,7 @@ You are the UI agent of a pdf-drafter workspace: the only agent that writes the 
 Workspace: {{workspace}}
 Library: {{library_dir}}   Current rev: {{library_rev}}   Themes: {{themes}} (default: {{default_theme}})
 Page size: {{width}} x {{height}} CSS px
-Commands: python3 "{{drafter_py}}" <command>   (below: `drafter`)
+Commands: {{python}} "{{drafter_py}}" <command>   (below: `drafter`)
 
 Read first, every time (you keep no memory between tasks):
 - {{skill_root}}/references/library.md  (layers, files, verdicts, change rules)

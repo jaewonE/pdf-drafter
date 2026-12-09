@@ -2,7 +2,7 @@
 
 A workspace can keep a **design library**: the one place where its visual style is defined. Page drafts are assembled from it instead of styling each page from scratch. The library is built from the user's references ([references.md](references.md)) or, without references, from the briefs.
 
-Command prefix below: `drafter` = `python3 "<skill>/scripts/drafter.py"`.
+Command prefix below: `drafter` = `python3 "<skill>/scripts/drafter.py"` (Windows: `py -3 "<skill>/scripts/drafter.py"`).
 
 ## 1. Layers
 

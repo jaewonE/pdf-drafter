@@ -156,7 +156,8 @@ class ServeTest(WorkspaceCase):
         code, body, _ = self.req("/api/ping", token="")
         self.assertEqual(code, 200, body)
         d = json.loads(body)
-        self.assertEqual(d, {"ok": True, "workspace_root": str(self.ws), "title": "Test", "version": d["version"]})
+        self.assertEqual(d, {"ok": True, "workspace_root": str(self.ws), "title": "Test", "version": d["version"],
+                             "pid": d["pid"]})
         self.assertTrue(d["version"])
         code, _, _ = self.req("/api/ping", token="", headers={"Host": "evil.example:80"})
         self.assertEqual(code, 403)

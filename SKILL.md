@@ -1,22 +1,23 @@
 ---
 name: pdf-drafter
-description: Draft fixed-size pages (slides, portfolio sheets, posters, A4 documents) as HTML one page at a time, run rounds of several competing drafts per page, compare them in a local gallery, record the user's picks and feedback, and assemble the selected drafts into a PDF. Use when the user wants to build a deck, portfolio, or other paged PDF through iterative drafts ("make 3 drafts of page 2", "next round with my feedback", "select r03-a", "build the PDF", "open the gallery", "갤러리 열어줘", "set up the gallery", "갤러리 세팅해줘"), or mentions pdf-drafter, a drafter.json workspace, or attempt IDs like r02-b. Also use it to make pages follow the style of a template or reference the user provides (images, PDF, HTML, PowerPoint; for example "use this template's style", "이 레퍼런스 스타일로"), and to change the design library's themes, components or templates ("C03 badge smaller", "switch to a red theme"). macOS only.
+description: Draft fixed-size pages (slides, portfolio sheets, posters, A4 documents) as HTML one page at a time, run rounds of several competing drafts per page, compare them in a local gallery, record the user's picks and feedback, and assemble the selected drafts into a PDF. Use when the user wants to build a deck, portfolio, or other paged PDF through iterative drafts ("make 3 drafts of page 2", "next round with my feedback", "select r03-a", "build the PDF", "open the gallery", "갤러리 열어줘", "set up the gallery", "갤러리 세팅해줘"), or mentions pdf-drafter, a drafter.json workspace, or attempt IDs like r02-b. Also use it to make pages follow the style of a template or reference the user provides (images, PDF, HTML, PowerPoint; for example "use this template's style", "이 레퍼런스 스타일로"), and to change the design library's themes, components or templates ("C03 badge smaller", "switch to a red theme"). macOS and Windows.
 ---
 
 # pdf-drafter
 
 Iterative page drafting: **brief → round of drafts → gallery review → select → deck PDF**.
-Every page is HTML at a fixed size, rendered to PDF by macOS WebKit. All state lives in the user's workspace folder, so any agent (or a person) can continue the work.
+Every page is HTML at a fixed size, rendered to PDF by a headless Chromium browser (Chrome, Edge or Chromium) on macOS or Windows. All state lives in the user's workspace folder, so any agent (or a person) can continue the work.
 
 ## Paths
 
 `<skill>` is the folder containing this SKILL.md. Run every command as:
 
 ```bash
-python3 "<skill>/scripts/drafter.py" <command> [args]
+python3 "<skill>/scripts/drafter.py" <command> [args]      # macOS / Linux
+py -3 "<skill>/scripts/drafter.py" <command> [args]        # Windows
 ```
 
-Always call through `python3` (never rely on execute bits). Commands find the workspace by walking up from the current folder to `drafter.json`. Add `--json` for machine-readable output. Exit codes: 0 ok, 1 checks failed, 2 usage or environment error.
+Always call through the Python launcher (`python3`, or `py -3` on Windows; never rely on execute bits). Commands that the tool prints for you (prompts, gallery lines) already contain the exact interpreter and paths: run them as printed. Use forward slashes and double quotes in paths on every OS. In PowerShell, put `& ` before a command that starts with a quoted path (`& "C:/…/python.exe" "…/drafter.py" build …`); Git Bash and cmd run printed commands as they are. Commands find the workspace by walking up from the current folder to `drafter.json`. Add `--json` for machine-readable output. Exit codes: 0 ok, 1 checks failed, 2 usage or environment error.
 
 ## Ground rules
 
@@ -81,4 +82,9 @@ Problems: [references/troubleshooting.md](references/troubleshooting.md).
 
 ## Requirements
 
-macOS 11+, Xcode Command Line Tools (`xcode-select --install`), which provide `python3` ≥ 3.9 and `swiftc`. No Chrome, Node, pip packages, or network access at build time. The WebKit renderer is compiled from source on first use into `~/Library/Caches/pdf-drafter/`.
+- macOS 11+ or Windows 10/11.
+- Python ≥ 3.9 (macOS: the Command Line Tools' `python3` is enough; Windows: python.org installer, run with `py -3`).
+- A Chromium browser for rendering: Google Chrome, Microsoft Edge (preinstalled on Windows) or Chromium. It runs headless with a temporary profile; it never opens a window and never touches the user's browser profile. The gallery itself opens in the user's default browser.
+- No pip packages, Node or network access at build time. PDF handling uses the bundled pypdf (`scripts/drafter/_vendor/`).
+- Optional, for presentation references: Microsoft PowerPoint, Keynote (macOS) or LibreOffice.
+- `doctor` checks all of this and prints the exact fix.

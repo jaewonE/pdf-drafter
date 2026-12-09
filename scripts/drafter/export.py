@@ -13,7 +13,7 @@ from typing import List, Optional, Set, Tuple
 
 from . import state as st_mod
 from .build import CSS_COMMENT_RE, _is_external, build_attempt, ensure_hd_png, is_stale, read_build
-from .util import DrafterError, fix_mode, write_text_atomic
+from .util import DrafterError, fix_mode, replace, write_text_atomic
 from .workspace import Workspace
 
 MIME_EXTRA = {".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf",
@@ -200,10 +200,16 @@ def export(ws: Workspace, kind: str, spec: Optional[str], selected: bool, out_di
 EXPORT_KINDS = ("pdf", "zip_selected", "zip_all")
 
 
+WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {"COM%d" % i for i in range(1, 10)} | {"LPT%d" % i for i in range(1, 10)}
+
+
 def _safe_name(text: str) -> str:
     out = "".join("_" if c in '/\\:*?"<>|' or ord(c) < 32 else c for c in (text or "").strip())
     out = "_".join(out.split())
-    return out.strip("._") or "pdf-drafter"
+    out = out.strip("._") or "pdf-drafter"
+    if out.split(".")[0].upper() in WINDOWS_RESERVED:  # CON, NUL, COM1 … cannot be file names on Windows
+        out = "_" + out
+    return out
 
 
 def default_name(ws: Workspace, kind: str, deck: Optional[str] = None) -> str:
@@ -240,7 +246,7 @@ def _write_via_temp(dst: Path, write) -> None:
     try:
         write(Path(tmp))
         fix_mode(tmp)
-        os.replace(tmp, str(dst))
+        replace(tmp, str(dst))
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)

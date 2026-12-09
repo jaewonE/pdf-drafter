@@ -86,6 +86,7 @@
       "export.busy": "Exporting {what}… choose where to save in the dialog.",
       "export.done": "Exported:",
       "export.cancelled": "Export cancelled.",
+      "export.downloaded": "Downloaded by the browser (no save dialog here):",
       "export.missing": "Cannot export deck {deck}: these pages have no selected draft:",
 
       "present.btn": "Present",
@@ -134,6 +135,8 @@
       "badge.lineage": "Lineage",
       "badge.superseded": "Superseded",
       "badge.failed": "Failed",
+      "badge.engine": "Built with WebKit",
+      "badge.engine.title": "Built before 3.0 by {engine}. The deck keeps this PDF; a rebuild with Chrome may change line breaks (deck build --rebuild-engine).",
       "badge.pending": "Pending",
       "badge.feedback": "● {n}",
       "badge.feedback.title": "{n} open feedback",
@@ -293,6 +296,7 @@
       "export.busy": "{what} 내보내는 중… 저장 창에서 위치를 고르세요.",
       "export.done": "내보냈습니다:",
       "export.cancelled": "내보내기를 취소했습니다.",
+      "export.downloaded": "브라우저로 내려받았습니다(이 환경에는 저장 창이 없음):",
       "export.missing": "{deck} deck을 내보낼 수 없습니다. 확정 시안이 없는 쪽:",
 
       "present.btn": "발표",
@@ -341,6 +345,8 @@
       "badge.lineage": "계보",
       "badge.superseded": "대체됨",
       "badge.failed": "실패",
+      "badge.engine": "WebKit에서 빌드",
+      "badge.engine.title": "3.0 이전 {engine}에서 빌드했습니다. 합본은 이 PDF를 그대로 씁니다. Chrome으로 다시 빌드하면 줄바꿈이 바뀔 수 있습니다(deck build --rebuild-engine).",
       "badge.pending": "대기",
       "badge.feedback": "● {n}",
       "badge.feedback.title": "열린 피드백 {n}개",

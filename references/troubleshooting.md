@@ -1,19 +1,35 @@
 # Troubleshooting
 
+Commands below: `drafter` = `python3 "<skill>/scripts/drafter.py"` (Windows: `py -3 "<skill>/scripts/drafter.py"`).
+
 | Symptom | Cause | Fix |
 |---|---|---|
-| `doctor`: `swiftc` not found / `xcrun: error` | Xcode Command Line Tools missing | `xcode-select --install`, then rerun `doctor` |
-| `python3` opens an install dialog | Same: macOS `python3` is part of the Command Line Tools | Install them, or use another Python ≥ 3.9 (Command Line Tools are still needed for `swiftc`) |
-| First build is slow | The WebKit renderer is being compiled into `~/Library/Caches/pdf-drafter/` | Normal, once per skill version. Builds of other versions unused for 30 days are removed automatically |
+| `No Chromium browser found` (exit 2) | No Chrome, Edge or Chromium where `doctor` looks | macOS: install Google Chrome or Microsoft Edge. Windows: Edge is normally preinstalled; reinstall it or install Chrome. Or set `PDF_DRAFTER_BROWSER` to the browser executable |
+| `PDF_DRAFTER_BROWSER points to … which does not exist` | Wrong path in the variable | Fix or unset it |
+| `cannot start the browser` / `did not open its DevTools port` | Security software or a policy blocks headless start; disk full in the cache folder | Rerun `drafter doctor` (it prints the browser's own message); free space in the cache folder (macOS `~/Library/Caches/pdf-drafter`, Windows `%LOCALAPPDATA%\pdf-drafter`); try another browser with `PDF_DRAFTER_BROWSER` |
+| Worried about your own Chrome | — | Builds use a temporary profile in the cache folder, a random port on 127.0.0.1 and no window; the browser is closed after the command. Your windows, tabs and profile are not touched |
+| `python3` opens an install dialog (macOS) | macOS `python3` comes with the Command Line Tools | `xcode-select --install`, or install Python ≥ 3.9 from python.org |
+| `python3` opens the Microsoft Store (Windows) | Store alias, no Python installed | Install Python from python.org and run commands with `py -3` |
+| Korean text garbled in the console (Windows) | Console code page | The tool prints UTF-8; use Windows Terminal or PowerShell 7, or run `chcp 65001` first |
+| A printed command fails in Windows PowerShell | PowerShell needs `&` before a quoted program path | Prefix the command with `& `, or run it in Git Bash or cmd |
+| Path too long (Windows) | Workspace folder deep inside other folders (260-character limit) | Move the workspace to a shorter path, or enable long paths in Windows |
 | `drafter.json not found` | Command run outside a workspace | `cd` into the workspace, or run `init` |
-| `format_version` mismatch | Workspace made by another skill version | `drafter migrate` (a backup is written first) |
+| `format_version` mismatch | Workspace made by a newer skill version, or an unknown format | Update the skill; `drafter migrate` upgrades older formats (a backup is written first) |
+| `render` failed: `render timed out after 30s` | Endless script, huge images, or a very slow machine | Remove the script or shrink images; `PDF_DRAFTER_RENDER_TIMEOUT=<seconds>` raises the per-page limit |
 | `overflow` errors | Content larger than the page box | Reduce content or spacing; the error lists selectors and sizes |
-| `external_requests` error | `http(s)://` URL in HTML/CSS | Download the asset into `assets/` or `shared/` and link it relatively |
-| `type3_fonts` error | Symbol or font that WebKit embeds as Type 3 | Use a local TrueType/OpenType font; draw the symbol as SVG |
+| `external_requests` error | `http(s)://` URL in HTML/CSS, a runtime request, or a file outside the workspace (`outside-workspace`) | Download the asset into `assets/` or `shared/` and link it relatively |
+| `type3_fonts` error | Bitmap glyphs (color emoji) or a Type 3 font without a text mapping, or a font that is not embedded | Draw symbols and emoji as inline SVG; use a local TrueType/OpenType font file |
+| `type3_fonts` warning | The browser wrote a system font as Type 3 vector outlines (on macOS: Apple SD Gothic Neo, the default Korean font). The PDF looks right and text stays selectable | Put the font file in `library/fonts/` (or `shared/fonts/`) and use it with `@font-face`; system fonts also differ between OSes |
+| `lib check` warns a font "may look different on another OS" | A theme font is installed on this computer but is not a file in `library/fonts/` | Add the font file to `library/fonts/` so macOS and Windows render the same |
 | `min_font_px` error | Text below the minimum | Enlarge, or ask the user to approve an exception |
-| Black or solid box behind highlighted text (`gradient_alpha`) | Gradient with transparent or rgba stops; WebKit PDF ignores gradient alpha | Use opaque pre-blended colors, a flat rgba background, or an inset box-shadow |
 | Gray box around a shadow in the PDF | Blurred shadow or filter | Remove blur (warning `blur_effects`) |
 | Text missing in the PDF | Font not loaded before capture | Use local fonts; avoid `font-display: swap` with remote fonts (remote fonts are blocked anyway) |
-| Deck PDF is large | Photos re-encoded losslessly by WebKit | `deck build --compress`, or shrink images in `assets/` |
+| Deck PDF is large | Large photos or screenshots in the drafts (`--compress` is lossless only) | Shrink images with `drafter image fit <in> --width <px> --out <out>` and rebuild |
+| `deck build` warns "built with another engine" | Selected drafts built by pdf-drafter before 3.0 (WebKit) | Their old PDFs are used as is. Ask the user; `deck build --rebuild-engine` rebuilds them with the current browser (line breaks may change slightly) |
+| `--quality` / `--dpi` ignored | Lossy compression was removed in 3.0 | Shrink images instead (see above) |
+| `ref prep`: HEIC asks for conversion (Windows) | HEIC is converted only on macOS (`sips`) | Save the image as PNG or JPEG and add that file |
+| `ref prep`: presentation conversion fails or times out | PowerPoint/Keynote waiting for a permission or sign-in dialog, or no converter | Open the app once and allow automation, or export the presentation to PDF and add the PDF |
+| `ref prep`: reference PDF too large / took too long | Over 100 MB, or damaged | Give a smaller PDF or page images |
+| Export shows "Downloaded by the browser" | No save dialog on this system, or it failed | The file is in the browser's download folder |
 | Gallery buttons only copy text | Gallery opened as a file (read-only mode) | Paste the copied line to the agent, or run `serve --open` for live buttons |
 | `round new` says the slot exists | Another session added attempts | It picks the next free slot automatically; check `status` |

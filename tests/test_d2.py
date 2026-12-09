@@ -138,14 +138,12 @@ class ReferenceTests(WorkspaceCase):
         self.assertEqual(facts["theme_colors"], {"dk1": "222222"})
         self.assertEqual(facts["theme_fonts"]["minorFont"]["latin"], "Aptos")
         self.assertEqual(facts["slide_layouts"], ["Title slide"])
-        with patch.object(ref_inputs.render, "run_helper", return_value={"path": None}), \
-                patch.object(ref_inputs.shutil, "which", return_value=None), \
-                patch.object(Path, "is_file", return_value=False):
-            with self.assertRaisesRegex(ref_inputs.DrafterError, "export the presentation to PDF") as error:
-                ref_inputs._convert_presentation(src, self.tmp)
+        from drafter import convert
+        with self.assertRaisesRegex(ref_inputs.DrafterError, "export the presentation to PDF") as error:
+            convert.convert_presentation(src, self.tmp, converters=[])
         self.assertEqual(error.exception.code, 2)
 
-    @unittest.skipUnless(can_render(), "requires macOS WebKit helper")
+    @unittest.skipUnless(can_render(), "requires a Chromium browser")
     def test_html_pdf_image_preparation_and_crop(self):
         src = self.tmp / "reference"
         src.mkdir()
@@ -177,7 +175,7 @@ p{margin:0;color:white;font:24px Helvetica}""", encoding="utf-8")
         self.assertEqual(info["page_sizes_pt"], [[1440, 810]])
 
 
-@unittest.skipUnless(can_render(), "requires macOS WebKit helper")
+@unittest.skipUnless(can_render(), "requires a Chromium browser")
 class LibraryBuildTests(WorkspaceCase):
     def setUp(self):
         super().setUp()

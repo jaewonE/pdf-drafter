@@ -1,30 +1,27 @@
 """Collect immutable style references and prepare local page images and facts."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import tempfile
 import unicodedata
 from urllib.parse import urlsplit
-from uuid import uuid4
 from xml.etree import ElementTree
 import zipfile
 
 from . import render
 from .brief import render_template
+from .convert import convert_presentation
 from .library import NAME
-from .util import ASSETS, DRAFTER_PY, SKILL_ROOT, DrafterError, file_lock, write_json_atomic, write_text_atomic
+from .util import ASSETS, DRAFTER_PY, SKILL_ROOT, DrafterError, file_lock, replace, write_json_atomic, write_text_atomic
 
 IMAGE = {".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif", ".gif", ".tif", ".tiff", ".bmp", ".avif"}
 SLIDES = {".ppt", ".pptx", ".key"}
 HTML = {".html", ".htm"}
 PAGE = re.compile(r"p\d{2,}")
 PAGES = "pages"
-NO_CONVERTER = ("No PowerPoint, Keynote or LibreOffice converter is installed. "
-                "Please export the presentation to PDF and add that PDF as a reference.")
+CONVERTED = "converted.pdf"  # presentation references: the PDF the agent reads
 
 
 def _reference_root(ws):
@@ -80,7 +77,10 @@ def list_refs(ws):
         facts = (dir / "facts.json").is_file()
         result.append({"name": dir.name, "dir": str(dir), "original": path.name, "format": fmt,
                        "pages": pages, "facts": facts, "analysis": (dir / "ANALYSIS.md").is_file(),
-                       "status": "prepared" if facts and pages else "direct" if fmt == "other" else "added"})
+                       "pdf": CONVERTED if (dir / CONVERTED).is_file() else None,
+                       "status": ("prepared" if facts and (pages or fmt == "pdf"
+                                                           or (fmt == "presentation" and (dir / CONVERTED).is_file()))
+                                  else "direct" if fmt == "other" else "added")})
     return result
 
 
@@ -119,42 +119,22 @@ def add_refs(ws, inputs, name=None):
                     shutil.copytree(source, stage / ("original" + source.suffix.lower()), symlinks=True)
                 else:
                     shutil.copy2(source, stage / ("original" + (source.suffix.lower() or ".file")))
-                os.replace(stage, target)
+                replace(str(stage), str(target))
             added.append(target.name)
     return [r for r in list_refs(ws) if r["name"] in added]
 
 
-def _run(args, label, timeout=120):
-    try:
-        proc = subprocess.run([str(x) for x in args], capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise DrafterError("%s failed: %s" % (label, exc))
-    if proc.returncode:
-        raise DrafterError("%s failed: %s" % (label, (proc.stderr or proc.stdout).strip()[-1600:]))
-    return proc.stdout
+PDF_NOTE = "agents read PDFs directly; no page images are made"
 
 
 def image_size(path):
-    result = _run(["/usr/bin/sips", "-g", "pixelWidth", "-g", "pixelHeight", path], "read image size")
-    w = re.search(r"pixelWidth:\s*(\d+)", result)
-    h = re.search(r"pixelHeight:\s*(\d+)", result)
-    if not w or not h:
-        raise DrafterError("could not read image size: %s" % path)
-    return int(w[1]), int(h[1])
+    return render.image_size(Path(path))
 
 
-def _pdf_pages(ws, original, pages):
-    info = render.inspect(original)
-    if not info.get("ok") or not info.get("pages"):
-        raise DrafterError("cannot inspect reference PDF: %s" % info.get("error", original), 1)
-    for number in range(1, info["pages"] + 1):
-        dest = pages / ("p%02d.png" % number)
-        result = render.run_helper(["raster", str(original), "--out", str(dest), "--width", str(ws.width),
-                                    "--page", str(number)])
-        if not result.get("ok"):
-            raise DrafterError(result.get("error", "cannot rasterize PDF page %d" % number), 1)
-    return {"page_sizes_pt": info["page_sizes_pt"],
-            "fonts": sorted({f["name"] for f in info["fonts"] if f.get("embedded")})}
+def _pdf_facts(original):
+    """Page count, page sizes and embedded font names (separate process, 30 s, 100 MB; DESIGN §14.4)."""
+    from .pdf import reference_facts
+    return reference_facts(original)
 
 
 def _html_entry(path):
@@ -201,91 +181,6 @@ def _pptx_facts(original):
     return data
 
 
-POWERPOINT = '''on run argv
-  set sourceFile to POSIX file (item 1 of argv)
-  set targetFile to item 2 of argv
-  set sourceName to item 3 of argv
-  tell application id "com.microsoft.Powerpoint"
-    open sourceFile
-    set deck to missing value
-    repeat with candidate in presentations
-      if (full name of candidate) ends with sourceName then
-        set deck to contents of candidate
-        exit repeat
-      end if
-    end repeat
-    if deck is missing value then error "PowerPoint could not identify its conversion copy."
-    try
-      save deck in targetFile as save as PDF
-    on error messageText number errorNumber
-      close deck saving no
-      error messageText number errorNumber
-    end try
-    close deck saving no
-  end tell
-end run
-'''
-KEYNOTE = '''on run argv
-  set sourceFile to POSIX file (item 1 of argv)
-  set targetFile to POSIX file (item 2 of argv)
-  tell application id "com.apple.iWork.Keynote"
-    set deck to open sourceFile
-    try
-      export deck to targetFile as PDF
-    on error messageText number errorNumber
-      close deck saving no
-      error messageText number errorNumber
-    end try
-    close deck saving no
-  end tell
-end run
-'''
-
-
-def _convert_presentation(original, stage):
-    opts = []
-    for label, identifier, script in (("PowerPoint", "com.microsoft.Powerpoint", POWERPOINT),
-                                      ("Keynote", "com.apple.iWork.Keynote", KEYNOTE)):
-        if label == "PowerPoint" and original.suffix.lower() == ".key":
-            continue
-        if render.run_helper(["app-path", identifier]).get("path"):
-            opts.append((label, script))
-    soffice = shutil.which("soffice")
-    bundled = Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")
-    if soffice or bundled.is_file():
-        opts.append(("LibreOffice", soffice or str(bundled)))
-    if not opts:
-        raise DrafterError(NO_CONVERTER)
-    errors = []
-    target = stage / "converted.pdf"
-    # Open a disposable copy so conversion never saves or closes a user's
-    # already-open original.
-    source = stage / ("reference-" + uuid4().hex + original.suffix)
-    if original.is_dir():
-        shutil.copytree(original, source)
-    else:
-        shutil.copy2(original, source)
-    for label, command in opts:
-        try:
-            if label == "LibreOffice":
-                _run([command, "-env:UserInstallation=" + (stage / "lo-profile").as_uri(),
-                      "--headless", "--convert-to", "pdf", "--outdir", stage, source], label, 240)
-                converted = stage / source.with_suffix(".pdf").name
-                if converted.is_file():
-                    os.replace(converted, target)
-            else:
-                script = stage / "convert.applescript"
-                write_text_atomic(script, command)
-                _run(["/usr/bin/osascript", script, source, target, source.name], label, 240)
-            if target.is_file():
-                return target, label
-            errors.append(label + " did not produce a PDF")
-        except DrafterError as exc:
-            errors.append(exc.message)
-        target.unlink(missing_ok=True)
-    raise DrafterError("Presentation conversion failed. Please export it to PDF. " + " / ".join(errors))
-
-
 def prep_refs(ws, name=None):
     refs = [name] if name else [r["name"] for r in list_refs(ws)]
     messages = []
@@ -301,40 +196,45 @@ def prep_refs(ws, name=None):
                 pages = stage / PAGES
                 pages.mkdir()
                 facts = {"format": fmt}
+                note = ""
                 if fmt == "image":
                     dest = pages / "p01.png"
-                    width, height = image_size(original)
-                    _run(["/usr/bin/sips", "-s", "format", "png", "--resampleWidth", str(ws.width), original,
-                          "--out", dest], "prepare image")
-                    w, h = image_size(dest)
-                    facts.update(size_px={"width": width, "height": height}, prepared_size_px={"width": w, "height": h})
+                    r = render.image_fit(original, dest, ws.width, enlarge=True)
+                    facts.update(size_px={"width": r["source_width"], "height": r["source_height"]},
+                                 prepared_size_px={"width": r["width"], "height": r["height"]})
                 elif fmt == "pdf":
-                    facts.update(_pdf_pages(ws, original, pages))
+                    facts.update(_pdf_facts(original))
+                    note = "; %s (%s)" % (PDF_NOTE, original.name)
                 elif fmt == "html":
                     source = _html_entry(original)
                     root = original if original.is_dir() else dir
-                    result = render.run_helper(["render", "--html", str(source), "--out", str(pages),
-                                                "--width", str(ws.width), "--height", str(ws.height),
-                                                "--root", str(root), "--reference", str(ASSETS / "reference.js"),
-                                                "--timeout", "90"], timeout=120)
-                    if not result.get("ok"):
-                        raise DrafterError(result.get("error", "could not render HTML reference"), 1)
-                    facts.update({k: v for k, v in result.items() if k not in ("ok", "_exit")})
+                    facts.update(render.reference_html(source, pages, ws.width, ws.height, root))
                 else:
                     if original.suffix.lower() == ".pptx":
                         facts.update(_pptx_facts(original))
-                    pdf, converter = _convert_presentation(original, stage)
-                    facts.update(_pdf_pages(ws, pdf, pages), converter=converter)
+                    try:
+                        pdf, converter = convert_presentation(original, stage)
+                    except DrafterError as exc:
+                        if facts.get("theme_colors") or facts.get("theme_fonts"):
+                            write_json_atomic(dir / "facts.json", facts)  # theme facts still help (DESIGN §13)
+                        raise exc
+                    facts.update(_pdf_facts(pdf), converter=converter, pdf=CONVERTED)
+                    replace(str(pdf), str(dir / CONVERTED))
+                    note = "; %s (%s)" % (PDF_NOTE, CONVERTED)
                 dst = dir / PAGES
-                dst.mkdir(exist_ok=True)
                 new = {p.name for p in pages.glob("*.png")}
+                if new or dst.is_dir():
+                    dst.mkdir(exist_ok=True)
                 for path in pages.glob("*.png"):
-                    os.replace(path, dst / path.name)
-                for path in dst.glob("*.png"):
+                    replace(str(path), str(dst / path.name))
+                for path in (dst.glob("*.png") if dst.is_dir() else []):
                     if PAGE.fullmatch(path.stem) and path.name not in new:
                         path.unlink()
                 write_json_atomic(dir / "facts.json", facts)
-            messages.append("%s: %d prepared page(s)" % (ref, len(new)))
+            if fmt in ("pdf", "presentation"):
+                messages.append("%s: facts.json (%s pages)%s" % (ref, facts.get("pages", "?"), note))
+            else:
+                messages.append("%s: %d prepared page(s)" % (ref, len(new)))
     return [r for r in list_refs(ws) if r["name"] in refs], messages
 
 
@@ -355,14 +255,11 @@ def crop_ref(ws, name, page, rects):
             if w <= 0 or h <= 0 or x + w > width or y + h > height:
                 raise DrafterError("crop %s is outside the %dx%d image" % (rect, width, height))
             values.append((x, y, w, h))
-        paths = []
         with tempfile.TemporaryDirectory(prefix=".crop-", dir=source.parent) as tmp:
-            for i, (x, y, w, h) in enumerate(values, start=1):
-                path = Path(tmp) / ("%s-%d.png" % (page, i))
-                _run(["/usr/bin/sips", "-c", h, w, "--cropOffset", y, x, source, "--out", path], "crop image")
-                paths.append(path)
+            paths = [Path(tmp) / ("%s-%d.png" % (page, i)) for i in range(1, len(values) + 1)]
+            render.image_crop(source, values, paths)
             for path in paths:
-                os.replace(path, source.parent / path.name)
+                replace(str(path), str(source.parent / path.name))
     return [str(source.parent / path.name) for path in paths]
 
 

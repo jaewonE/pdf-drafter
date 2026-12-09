@@ -213,7 +213,7 @@ def _font_names(value):
     return [v.strip().strip("'\"") for v in css.split_top(value, ",") if v.strip()]
 
 
-def check_catalog(ws, catalog):
+def check_catalog(ws, catalog, warnings=None):
     from .sheets import fragment_facts, check_sheets
     root = ws.library_dir
     errors = []
@@ -308,8 +308,12 @@ def check_catalog(ws, catalog):
         except (DrafterError, KeyError, OSError, ValueError) as exc:
             errors.append("theme %s: %s" % (name, exc))
     if fonts:
-        found = render.run_helper(["fonts", *sorted(fonts)]).get("installed", [])
+        found = render.installed_fonts(sorted(fonts))
         errors.extend("font is neither installed nor in library/fonts: %s" % f for f in sorted(fonts - set(found)))
+        if warnings is not None:
+            # Installed fonts differ between computers and OSes (DESIGN §14.3).
+            warnings.extend("font %s is not a local file in library/fonts: it may look different on another OS"
+                            % f for f in sorted(fonts & set(found)))
     if catalog.get("default_theme") not in catalog["themes"]:
         errors.append("default theme is not registered")
     for rel in catalog.get("required_files", []):

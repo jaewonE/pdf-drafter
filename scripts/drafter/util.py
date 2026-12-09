@@ -1,11 +1,12 @@
-"""Shared helpers: errors, time, atomic JSON, file locks, skill paths."""
+"""Shared helpers: errors, time, atomic JSON, file locks, skill paths, OS differences."""
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import time
 from datetime import datetime
@@ -16,8 +17,18 @@ SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 SKILL_ROOT = SCRIPTS_DIR.parent
 ASSETS = SKILL_ROOT / "assets"
 DRAFTER_PY = SCRIPTS_DIR / "drafter.py"
-SWIFT_SOURCE = SCRIPTS_DIR / "render" / "drafter-render.swift"
 CHECK_JS = ASSETS / "check.js"
+IS_WINDOWS = sys.platform.startswith("win")
+
+
+def python_command() -> str:
+    """The running interpreter for printed commands: forward slashes, double quotes (DESIGN §14.2)."""
+    return '"%s"' % str(sys.executable).replace("\\", "/")
+
+
+def drafter_command() -> str:
+    """`"<python>" "<drafter.py>"`, ready to paste into a POSIX shell, PowerShell or cmd."""
+    return '%s "%s"' % (python_command(), DRAFTER_PY.as_posix())
 
 EXIT_OK = 0
 EXIT_CHECK = 1
@@ -88,11 +99,11 @@ def write_text_atomic(path: Path, text: str) -> None:
     fd, tmp = tempfile.mkstemp(prefix="." + path.name + ".", suffix=".tmp", dir=str(path.parent))
     try:
         fix_mode(tmp)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, str(path))
+        replace(tmp, str(path))
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -103,16 +114,50 @@ def write_json_atomic(path: Path, obj: Any) -> None:
     write_text_atomic(path, dumps(obj))
 
 
+def replace(src: str, dst: str, windows: Optional[bool] = None, wait: float = 2.0) -> None:
+    """os.replace; on Windows retry briefly while another process (editor, viewer, antivirus) holds dst."""
+    windows = IS_WINDOWS if windows is None else windows
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if not windows or time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
+
+
+def _lock_fd(fd: int) -> None:
+    if IS_WINDOWS:
+        import msvcrt
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)  # one byte; works on an empty file
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock_fd(fd: int) -> None:
+    if IS_WINDOWS:
+        import msvcrt
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
 @contextlib.contextmanager
 def file_lock(path: Path, timeout: float = 30.0) -> Iterator[None]:
-    """Exclusive advisory lock (fcntl.flock) on `path`; safe across processes and threads."""
+    """Exclusive lock on `path` (POSIX flock, Windows msvcrt.locking); safe across processes and threads."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o644)
     deadline = time.monotonic() + timeout
     try:
         while True:
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                _lock_fd(fd)
                 break
             except OSError:
                 if time.monotonic() > deadline:
@@ -121,8 +166,34 @@ def file_lock(path: Path, timeout: float = 30.0) -> Iterator[None]:
         yield
     finally:
         with contextlib.suppress(OSError):
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            _unlock_fd(fd)
         os.close(fd)
+
+
+def open_url(url: str) -> None:
+    """Open a URL in the user's default browser (never the headless render browser)."""
+    import webbrowser
+    webbrowser.open(url)
+
+
+def open_path(path: Path, platform: Optional[str] = None) -> None:
+    """Open a local file with its default app: Windows os.startfile, macOS `open`, else the browser."""
+    platform = platform or sys.platform
+    if platform.startswith("win"):
+        os.startfile(str(path))  # type: ignore[attr-defined]
+    elif platform == "darwin":
+        subprocess.run(["open", str(path)], check=False)
+    else:
+        open_url(Path(path).resolve().as_uri())
+
+
+def console_utf8() -> None:
+    """Print UTF-8 on every console (Windows code pages would break Korean text)."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+        except (AttributeError, ValueError, OSError):
+            pass
 
 
 def copy_attempt_sources(src: Path, dst: Path) -> list:

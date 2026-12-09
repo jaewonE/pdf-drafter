@@ -1,4 +1,4 @@
-"""Command line: python3 <skill>/scripts/drafter.py <command> ... (DESIGN §5).
+"""Command line: python3 <skill>/scripts/drafter.py <command> ... (Windows: py -3 …; DESIGN §5).
 
 Every command prints human-readable output, or one JSON object with --json.
 Exit codes: 0 ok, 1 checks/operation failed, 2 usage or environment error.
@@ -39,14 +39,14 @@ def _log(args) -> Callable[[str], None]:
 
 def cmd_doctor(args) -> Result:
     from .doctor import doctor
-    r = doctor(compile_helper=not args.no_compile)
+    r = doctor(launch=not args.no_launch)
     lines = []
     for c in r["checks"]:
         mark = "ok  " if c["ok"] else ("FAIL" if c["required"] else "warn")
         lines.append("%s %-34s %s" % (mark, c["name"], c["detail"]))
         if c["fix"]:
             lines.append("     → %s" % c["fix"])
-    lines.append("helper cache: %s" % r["cache"])
+    lines.append("cache: %s" % r["cache"])
     lines.append("all requirements met" if r["ok"] else "requirements missing (see above)")
     return r, lines, EXIT_OK if r["ok"] else EXIT_USAGE
 
@@ -401,13 +401,20 @@ def cmd_deck(args) -> Result:
                                                       ("  (not selected: %s)" % ", ".join(missing)) if missing else ""))
         return {"decks": decks}, lines or ["no decks"], EXIT_OK
     copy_to = Path(args.copy_to) if args.copy_to else None
-    r = deck_build(ws, args.name, args.compress, copy_to, args.allow_unselected, args.quality, args.dpi, log=_log(args))
+    from .deck import LOSSLESS_NOTE
+    notes = []
+    if args.quality is not None or args.dpi is not None:
+        notes.append(LOSSLESS_NOTE)
+        _log(args)("note: " + LOSSLESS_NOTE)
+    r = deck_build(ws, args.name, args.compress, copy_to, args.allow_unselected,
+                   rebuild_engine=args.rebuild_engine, log=_log(args))
+    if notes:
+        r["notes"] = notes
     lines = ["deck %s: %d pages → %s (%s)" % (r["deck"], r["pdf_pages"] or 0, r["output"], human_bytes(r["bytes"]))]
     lines.append("  " + " ".join("%s:%s" % (p["page"], p["attempt"]) for p in r["pages"]))
     if r["compressed"]:
         c = r["compressed"]
-        lines.append("  compressed %s → %s (quality %.2f, %d dpi)" % (
-            human_bytes(c["before_bytes"]), human_bytes(c["after_bytes"]), c["quality"], c["dpi"]))
+        lines.append("  compressed (lossless) %s → %s" % (human_bytes(c["before_bytes"]), human_bytes(c["after_bytes"])))
     if r["archived"]:
         lines.append("  previous deck archived: %s" % r["archived"])
     if r["copied_to"]:
@@ -454,8 +461,8 @@ def cmd_gallery(args) -> Result:
     if not r["ui"]:
         lines.append("  warn: gallery UI files are missing from the skill (assets/gallery/index.html)")
     if args.open:
-        import subprocess
-        subprocess.run(["open", r["index"]], check=False)
+        from .util import open_path
+        open_path(Path(r["index"]))
     return r, lines, EXIT_OK
 
 
@@ -476,7 +483,7 @@ def cmd_serve(args) -> Result:
             return {"running": False, "stopped": False}, ["no gallery server is running for %s" % ws.root], EXIT_CHECK
         if not rec["exited"]:
             return ({"running": True, "stopped": False, "pid": rec["pid"], "url": rec["url"]},
-                    ["sent SIGTERM to pid %d but it is still running" % rec["pid"]], EXIT_CHECK)
+                    ["asked the server (pid %d) to stop but it is still running" % rec["pid"]], EXIT_CHECK)
         return ({"running": False, "stopped": True, "pid": rec["pid"], "url": rec["url"]},
                 ["stopped gallery server %s (pid %d)" % (rec["url"], rec["pid"])], EXIT_OK)
     reused = {}
@@ -485,6 +492,30 @@ def cmd_serve(args) -> Result:
         return ({"reused": True, "running": True, "url": reused["url"], "pid": reused["pid"],
                  "port": reused["port"]}, [], code)
     return {"stopped": True}, [], code
+
+
+def cmd_image(args) -> Result:
+    from . import render as rnd
+    import re as _re
+    src = Path(args.input).expanduser()
+    if args.image_cmd == "fit":
+        r = rnd.image_fit(src, Path(args.out).expanduser(), args.width, enlarge=args.enlarge)
+        how = "kept original size" if r["kept_size"] and not r["enlarged"] else "scaled"
+        return r, ["%s %dx%d → %s %dx%d (%s)" % (src.name, r["source_width"], r["source_height"], r["out"],
+                                                 r["width"], r["height"], how)], EXIT_OK
+    rects = []
+    for rect in args.rect:
+        if not _re.fullmatch(r"\d+,\d+,\d+,\d+", rect):
+            raise DrafterError("--rect needs four integers x,y,w,h")
+        rects.append(tuple(int(v) for v in rect.split(",")))
+    outs = [Path(o).expanduser() for o in args.out]
+    if len(outs) == 1 and len(rects) > 1:
+        o = outs[0]
+        outs = [o.with_name("%s-%d%s" % (o.stem, i, o.suffix or ".png")) for i in range(1, len(rects) + 1)]
+    if len(outs) != len(rects):
+        raise DrafterError("give one --out per --rect (or a single --out name)")
+    items = rnd.image_crop(src, rects, outs, args.width)
+    return {"files": items}, ["%s %dx%d" % (i["out"], i["width"], i["height"]) for i in items], EXIT_OK
 
 
 def cmd_migrate(args) -> Result:
@@ -504,8 +535,9 @@ def make_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version="pdf-drafter %s" % TOOL_VERSION)
     sub = p.add_subparsers(dest="cmd", metavar="<command>", parser_class=_Parser)
 
-    s = sub.add_parser("doctor", help="check requirements and compile the WebKit helper")
-    s.add_argument("--no-compile", action="store_true", help="skip compiling the Swift helper")
+    s = sub.add_parser("doctor", help="check requirements (Python, browser, bundled pypdf, converters)")
+    s.add_argument("--no-launch", action="store_true", help="find the browser but do not start it")
+    s.add_argument("--no-compile", dest="no_launch", action="store_true", help=argparse.SUPPRESS)  # before 3.0
     s.set_defaults(fn=cmd_doctor, needs_ws=False)
 
     s = sub.add_parser("agents", help="detect local agent CLIs (claude, codex, agy) and suggest slot producers")
@@ -607,9 +639,11 @@ def make_parser() -> argparse.ArgumentParser:
     ds = s.add_subparsers(dest="deck_cmd", metavar="build|list", parser_class=_Parser)
     a = ds.add_parser("build")
     a.add_argument("name", nargs="?")
-    a.add_argument("--compress", action="store_true")
-    a.add_argument("--quality", type=float, default=0.7, help="JPEG quality for --compress (0-1, default 0.7)")
-    a.add_argument("--dpi", type=int, default=144, help="image resolution for --compress (default 144)")
+    a.add_argument("--compress", action="store_true", help="lossless: compressed streams, duplicate objects removed")
+    a.add_argument("--quality", type=float, default=None, help=argparse.SUPPRESS)  # removed in 3.0: ignored
+    a.add_argument("--dpi", type=int, default=None, help=argparse.SUPPRESS)  # removed in 3.0: ignored
+    a.add_argument("--rebuild-engine", action="store_true",
+                   help="also rebuild selected drafts built with another engine (WebKit, before 3.0)")
     a.add_argument("--copy-to", metavar="DIR")
     a.add_argument("--allow-unselected", action="store_true")
     ds.add_parser("list")
@@ -635,11 +669,26 @@ def make_parser() -> argparse.ArgumentParser:
     s.add_argument("--port", type=int, default=8765, help="first port to try (next free one is used)")
     s.add_argument("--open", action="store_true", help="open the gallery URL in the default browser")
     s.add_argument("--status", action="store_true", help="print the running server's URL (exit 1 if none)")
-    s.add_argument("--stop", action="store_true", help="stop the running server of this workspace (SIGTERM)")
+    s.add_argument("--stop", action="store_true", help="stop the running server of this workspace")
     s.set_defaults(fn=cmd_serve)
 
     s = sub.add_parser("migrate", help="upgrade the workspace format (backs up first)")
     s.set_defaults(fn=cmd_migrate)
+
+    s = sub.add_parser("image", help="image fit <in> --width N --out <out> | image crop <in> --rect x,y,w,h --out <out>")
+    isub = s.add_subparsers(dest="image_cmd", metavar="fit|crop", parser_class=_Parser)
+    a = isub.add_parser("fit", help="scale an image to a width (never enlarges unless --enlarge)")
+    a.add_argument("input")
+    a.add_argument("--width", type=int, required=True)
+    a.add_argument("--out", required=True, help="output file (.png, .jpg or .webp)")
+    a.add_argument("--enlarge", action="store_true")
+    a = isub.add_parser("crop", help="cut one or more rectangles (source pixels) out of an image")
+    a.add_argument("input")
+    a.add_argument("--rect", action="append", required=True, help="x,y,w,h (repeatable)")
+    a.add_argument("--out", action="append", required=True,
+                   help="output file per --rect, or one name used as <stem>-1.png, <stem>-2.png …")
+    a.add_argument("--width", type=int, help="also scale each crop to this width")
+    s.set_defaults(fn=cmd_image, needs_ws=False)
     from .d2_cli import register
     register(sub)
     return p
@@ -667,6 +716,8 @@ def _strip_global(argv: List[str]) -> Tuple[List[str], bool, Optional[str]]:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    from .util import console_utf8
+    console_utf8()
     raw = list(sys.argv[1:] if argv is None else argv)
     rest, as_json, ws = _strip_global(raw)
     parser = make_parser()
@@ -677,10 +728,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         if not getattr(args, "fn", None):
             parser.print_help()
             return EXIT_USAGE
-        for sub_attr, name in (("page_cmd", "page"), ("round_cmd", "round"), ("fb_cmd", "feedback"), ("deck_cmd", "deck")):
+        for sub_attr, name in (("page_cmd", "page"), ("round_cmd", "round"), ("fb_cmd", "feedback"),
+                               ("deck_cmd", "deck"), ("image_cmd", "image")):
             if args.cmd == name and not getattr(args, sub_attr, None):
                 raise DrafterError("`%s` needs a subcommand (see: drafter.py %s --help)" % (name, name))
-        data, lines, code = args.fn(args)
+        if args.cmd == "serve":
+            data, lines, code = args.fn(args)  # long-running: each export opens its own browser
+        else:
+            from .render import session
+            with session():  # at most one headless browser per command, started on first use
+                data, lines, code = args.fn(args)
     except DrafterError as e:
         if as_json:
             out = {"ok": False, "error": e.message}

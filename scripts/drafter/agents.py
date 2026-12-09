@@ -52,7 +52,7 @@ def _run(exe: str, args: List[str]) -> Tuple[Optional[int], str, str]:
     env.setdefault("NO_COLOR", "1")
     try:
         p = subprocess.run([exe] + args, stdin=subprocess.DEVNULL, capture_output=True,
-                           text=True, errors="replace", timeout=_timeout(), env=env)
+                           text=True, encoding="utf-8", errors="replace", timeout=_timeout(), env=env)
     except subprocess.TimeoutExpired:
         return None, "", "timed out after %gs" % _timeout()
     except OSError as e:

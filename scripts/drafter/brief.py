@@ -14,9 +14,14 @@ ROUND_HEAD_RE = re.compile(r"^##\s+Round\s+(\d+)\b")
 
 
 def render_template(path: Path, values: dict) -> str:
+    """Fill {{key}} placeholders. Paths are written with forward slashes on every OS, and
+    {{python}} is the running interpreter in double quotes (DESIGN §14.2)."""
+    from .util import python_command
     text = path.read_text(encoding="utf-8")
+    values = dict(values)
+    values.setdefault("python", python_command())
     for k, v in values.items():
-        text = text.replace("{{" + k + "}}", str(v))
+        text = text.replace("{{" + k + "}}", v.as_posix() if isinstance(v, Path) else str(v))
     return text
 
 

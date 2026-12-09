@@ -20,7 +20,7 @@ if str(SCRIPTS) not in sys.path:
 
 def run(cwd: Path, *args: str, as_json: bool = True, timeout: float = 300) -> Tuple[int, dict, str]:
     cmd = [sys.executable, str(DRAFTER_PY)] + list(args) + (["--json"] if as_json else [])
-    p = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, timeout=timeout)
+    p = subprocess.run(cmd, cwd=str(cwd), capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
     data = {}
     if as_json:
         try:
@@ -31,9 +31,15 @@ def run(cwd: Path, *args: str, as_json: bool = True, timeout: float = 300) -> Tu
 
 
 def can_render() -> bool:
-    if sys.platform != "darwin" or os.environ.get("PDF_DRAFTER_SKIP_RENDER"):
+    """A Chromium browser is installed (and PDF_DRAFTER_SKIP_RENDER is not set)."""
+    if os.environ.get("PDF_DRAFTER_SKIP_RENDER"):
         return False
-    return shutil.which("xcrun") is not None
+    from drafter.cdp import BrowserNotFound, find_browser
+    try:
+        find_browser()
+        return True
+    except BrowserNotFound:
+        return False
 
 
 GOOD_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">

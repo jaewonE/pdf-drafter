@@ -2,7 +2,7 @@
 
 The user may give templates or examples whose style the work should follow: images, PDFs, HTML pages or presentations. They become the source of the design library ([library.md](library.md)). References are **style sources only**; they are never imported as pages.
 
-Command prefix below: `drafter` = `python3 "<skill>/scripts/drafter.py"`.
+Command prefix below: `drafter` = `python3 "<skill>/scripts/drafter.py"` (Windows: `py -3 "<skill>/scripts/drafter.py"`).
 
 ## 1. Formats
 
@@ -10,10 +10,10 @@ The skill prepares four formats. Anything else (Figma exports, Word files, video
 
 | Format | `ref prep` produces | Exact values in `facts.json` |
 |---|---|---|
-| Image (png, jpg, webp, heic, gif) | `pages/p01.png` scaled to the page width | Size only |
-| PDF | One PNG per page | Embedded font names, page size |
+| Image (png, jpg, gif, webp, avif, bmp; heic on macOS) | `pages/p01.png` scaled to the page width | Size only |
+| PDF | No page images: **read the PDF directly** (agents can open PDFs) | Embedded font names, page size, page count |
 | HTML (a local file or folder) | Rendered PNG of each `.page`/`section`, or of the whole document at page size | CSS custom properties, most-used computed fonts, colors and font sizes |
-| Presentation (.pptx, .ppt, .key) | Converted to PDF with the first converter found (Microsoft PowerPoint, Keynote, LibreOffice `soffice`), then as PDF. If none is installed, `ref prep` exits 2 and asks for a PDF export from the user. | `.pptx`: theme colors and fonts (`ppt/theme/theme1.xml`), slide layout names |
+| Presentation (.pptx, .ppt, .key) | Converted to PDF with the first converter found (macOS: PowerPoint, Keynote, LibreOffice; Windows: PowerPoint, LibreOffice), then read the converted PDF directly (`references/<name>/converted.pdf`). If none is installed, `ref prep` exits 2 and asks the user for a PDF export. | `.pptx`: theme colors and fonts (`ppt/theme/theme1.xml`), slide layout names |
 
 `facts.json` values are exact. When an analysis and `facts.json` disagree, `facts.json` wins.
 

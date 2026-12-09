@@ -17,7 +17,7 @@ Your folder already contains: {{contents}}
 No external URLs (fonts, images, scripts): use local files only.
 {{library_block}}
 Build until exit code 0:
-  python3 "{{drafter_py}}" build "{{attempt_dir}}"
+  {{python}} "{{drafter_py}}" build "{{attempt_dir}}"
 If a check cannot pass, do not bypass it: explain why in REPORT.md.
 If something is ambiguous or needs a decision from the user, do not guess: write the question at the top of REPORT.md under "Questions" and finish with what you can; the orchestrator asks the user. Never write meta.json "exceptions" yourself: the orchestrator records user-approved ones and `lib answer` records the UI agent's.
 {{visual_review}}

@@ -1,5 +1,21 @@
 # Changelog
 
+## 3.0.0 — 2026-12-09
+
+- **Windows 10/11 support (experimental until verified on real machines)** next to macOS 11+.
+- Rendering moves from the macOS WebKit Swift helper to a headless Chromium browser (Chrome → Edge → Chromium, or `PDF_DRAFTER_BROWSER`) driven over the DevTools protocol with a standard-library client. Temporary profile, random local port, no window, no network; one browser per command; process tree stopped afterwards. The Swift helper and its Xcode/`swiftc` requirement are gone.
+- PDFs are inspected, merged and compressed with the bundled pypdf 6.21.4 (`scripts/drafter/_vendor/`, with typing_extensions; licenses included). Still no pip packages.
+- PNGs are screenshots of the page (1x and 2x) instead of rasterized PDFs.
+- `build.json` records `engine`, `engine_version` and `os`. Selected drafts built with WebKit (before 3.0) are not rebuilt automatically: `deck build` merges their existing PDFs and lists them; `deck build --rebuild-engine` rebuilds them. The gallery marks them "Built with WebKit".
+- Checks: `gradient_alpha` removed (a WebKit defect); `type3_fonts` fails on bitmap Type 3 glyphs (color emoji), Type 3 without a text mapping and non-embedded fonts, and warns on Type 3 vector outlines (a system font the browser could not embed, such as Apple SD Gothic Neo on macOS). `external_requests` also lists files outside the workspace.
+- `deck build --compress` is lossless only; `--quality` and `--dpi` are ignored with a note.
+- New `image fit` and `image crop` commands (browser canvas; PNG, JPEG, GIF, WebP, AVIF, BMP; HEIC/TIFF on macOS via `sips`). `ref prep` and `ref crop` use them.
+- PDF references produce `facts.json` only (page count, sizes, embedded fonts; read in a separate process with 30 s and 100 MB limits); agents read the PDF itself. Presentations are converted to `converted.pdf` (Windows: PowerPoint through COM, then LibreOffice).
+- `lib check` finds fonts with the browser and warns when a theme font is not a local file in `library/fonts/`.
+- Workspace format 2: `migrate` removes `gradient_alpha` settings and exceptions (after a backup). Format 1 workspaces keep working.
+- Cross-platform basics: file locks (`fcntl` / `msvcrt`), retried replaces on Windows, UTF-8 and LF for every written file and the console, cache folder per OS, the default browser for the gallery, `serve --stop` through `POST /api/shutdown`, save dialog on Windows (PowerShell) with a browser-download fallback, printed commands with the exact interpreter in double quotes and forward slashes.
+- `doctor` checks the OS, Python, browser (with a headless start), bundled pypdf and optional converters.
+
 ## 2.0.0 — 2026-12-09
 
 - Prepare style references from images, PDFs, local HTML and presentations.

@@ -208,6 +208,20 @@
   }
 
   function sq(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
+  // paths in printed commands: forward slashes and double quotes on every OS (DESIGN §14.2)
+  function dq(s) { return '"' + String(s).replace(/\\/g, "/") + '"'; }
+  function drafterCmd() {
+    var py = D && D.skill && D.skill.drafter_py;
+    if (!py) return null;
+    var exe = D.skill.python ? dq(D.skill.python) : "python3";
+    return exe + " " + dq(py);
+  }
+  // engine of a build: chrome / edge / chromium share Blink; "webkit" = built before 3.0
+  function otherEngine(a) { return !!(a.build && a.build.ok && a.build.engine === "webkit"); }
+  function engineText(a) {
+    var b = a.build || {};
+    return b.engine ? (b.engine + (b.engine_version ? " " + b.engine_version : "") + (b.os ? " · " + b.os : "")) : "";
+  }
   function instruction(kind, o) {
     var line, args;
     if (kind === "select") {
@@ -223,11 +237,11 @@
       line = "pdf-drafter: feedback dismiss " + o.id;
       args = ["feedback", "dismiss", o.id];
     }
-    var py = D && D.skill && D.skill.drafter_py;
-    if (!py) return line;
-    var cmd = "python3 " + sq(py) + " " + args.join(" ");
+    var dc = drafterCmd();
+    if (!dc) return line;
+    var cmd = dc + " " + args.join(" ");
     var root = ws().root;
-    return line + "\n" + (root ? "cd " + sq(root) + " && " : "") + cmd;
+    return line + "\n" + (root ? "cd " + dq(root) + " && " : "") + cmd;
   }
 
   var API_PATH = { select: "/api/select", unselect: "/api/unselect", feedback: "/api/feedback", dismiss: "/api/feedback/dismiss" };
@@ -345,9 +359,9 @@
   }
   // command that starts the live gallery, shown in the disabled export button's tooltip
   function serveCommand() {
-    var py = D && D.skill && D.skill.drafter_py, root = ws().root;
-    if (!py) return "python3 <skill>/scripts/drafter.py serve --open";
-    return (root ? "cd " + sq(root) + " && " : "") + "python3 " + sq(py) + " serve --open";
+    var dc = drafterCmd(), root = ws().root;
+    if (!dc) return "python3 <skill>/scripts/drafter.py serve --open";
+    return (root ? "cd " + dq(root) + " && " : "") + dc + " serve --open";
   }
   function setExporting(on) {
     exporting = on;
@@ -368,10 +382,10 @@
       line = "pdf-drafter: export zip --all";
       args = ["export", "zip", "--all", "--out", sq("all-versions.zip")];
     }
-    var py = D && D.skill && D.skill.drafter_py;
-    if (!py) return line;
+    var dc = drafterCmd();
+    if (!dc) return line;
     var root = ws().root;
-    return line + "\n" + (root ? "cd " + sq(root) + " && " : "") + "python3 " + sq(py) + " " + args.join(" ");
+    return line + "\n" + (root ? "cd " + dq(root) + " && " : "") + dc + " " + args.join(" ");
   }
   function doExport(kind) {
     closeExportMenu();
@@ -382,7 +396,14 @@
     setExporting(true);
     toast(t("export.busy", { what: t("export.kind." + kind) }), null, true);
     api("/api/export", { kind: kind, deck: deck }).then(function (j) {
-      if (j && j.ok) toast(t("export.done"), j.path || "");
+      if (j && j.ok && j.download) {
+        // no save dialog on this system: the browser downloads the file (one-time link)
+        var link = document.createElement("a");
+        link.href = j.download; link.download = j.name || ""; document.body.appendChild(link);
+        link.click(); link.remove();
+        toast(t("export.downloaded"), j.name || "");
+      }
+      else if (j && j.ok) toast(t("export.done"), j.path || "");
       else if (j && j.cancelled) toast(t("export.cancelled"));
       else if (j && Array.isArray(j.missing) && j.missing.length)
         toast(t("export.missing", { deck: deck }), j.missing.join(", ") + (j.error ? "\n" + errText(j) : ""));
@@ -774,6 +795,7 @@
       inLin(p, a) && !isSel(p, a) ? h("span", { class: "badge lin", text: t("badge.lineage") }) : null,
       isSup(p, a) ? h("span", { class: "badge sup", text: t("badge.superseded") }) : null,
       failed(a) ? h("span", { class: "badge bad", text: t("badge.failed") }) : null,
+      otherEngine(a) ? h("span", { class: "badge engine", text: t("badge.engine"), title: t("badge.engine.title", { engine: engineText(a) }) }) : null,
       a.status === "pending" ? h("span", { class: "badge pend", text: t("badge.pending") }) : null,
       a.status === "needs-ui" ? h("span", { class: "badge ui", text: t("status.needs-ui") }) : null,
       revisionDiffers(p, a) ? revisionBadge() : null,
@@ -970,9 +992,9 @@
     var raw = typeof value === "string" ? value : JSON.stringify(value);
     var args = key + (raw.startsWith("-") ? " -- " : " ") + sq(raw);
     var line = "pdf-drafter: config set " + args;
-    var py = D && D.skill && D.skill.drafter_py;
-    if (!py) return line;
-    return line + "\ncd " + sq(ws().root) + " && python3 " + sq(py) + " config set " + args;
+    var dc = drafterCmd();
+    if (!dc) return line;
+    return line + "\ncd " + dq(ws().root) + " && " + dc + " config set " + args;
   }
 
   function settingInput(tag, attrs, key, value, read) {
@@ -1159,7 +1181,9 @@
       b.pdf_bytes != null ? t("card.pdf", { size: fmtSize(b.pdf_bytes) }) : null, pos,
       isSel(p, a) ? t("badge.selected") : inLin(p, a) ? t("badge.lineage") : null,
       isSup(p, a) ? t("badge.superseded") : null,
-      revisionDiffers(p, a) ? t("library.differs") : null].filter(Boolean).join(" · ");
+      revisionDiffers(p, a) ? t("library.differs") : null,
+      otherEngine(a) ? t("badge.engine") : null,
+      engineText(a) || null].filter(Boolean).join(" · ");
 
     var rel = $("#m-rel");
     rel.replaceChildren();

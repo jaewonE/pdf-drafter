@@ -2,7 +2,7 @@
 
 You are the orchestrator: the agent talking with the user. You plan, write briefs, hand slots to producers, verify, and report. When the workspace has a design library, a separate **UI agent** is its only writer and keeps pages consistent ([library.md](library.md) §3); you never edit the library yourself. You do not write draft HTML yourself unless no subagents are available, in which case you act as the producer for one slot at a time, following that slot's `PROMPT.md` exactly.
 
-Command prefix below: `drafter` = `python3 "<skill>/scripts/drafter.py"`.
+Command prefix below: `drafter` = `python3 "<skill>/scripts/drafter.py"` (Windows: `py -3 "<skill>/scripts/drafter.py"`).
 
 ## 1. Starting a workspace
 
@@ -100,13 +100,14 @@ Use only when the user explicitly asks to change an existing draft without a new
 ## 7. Delivering
 
 - Before building, `drafter status --library` lists selected pages built with an older library rev. If there are any, ask the user whether to rebuild them with the current library (a rebuild may change their look).
+- `deck build` never re-renders selected drafts that were built with another engine (for example WebKit drafts from pdf-drafter 2.x); it merges their existing PDFs and lists them. Ask the user whether to rebuild them with the current engine (`deck build --rebuild-engine`); a rebuild may change line breaks and spacing.
 - `drafter deck build [<deck>]`. It refuses when a page has no selection and lists them; ask the user, or use `--allow-unselected` only if they agree (latest attempt is used and reported).
 - Previous deck files are archived automatically.
-- `--compress` re-encodes images (smaller file, lossy). Use when the user needs a size limit.
+- `--compress` applies lossless compression only (compressed streams, duplicate objects removed). To make a deck much smaller, shrink the images in the drafts (`drafter image fit`) and rebuild.
 - `--copy-to DIR` also copies the result (e.g. `~/Downloads`).
 - `drafter export pdf [--deck NAME] --out FILE.pdf` builds the deck and writes it where the user wants it.
 - `drafter export zip [--deck NAME] --out FILE.zip`: selected drafts as 2x PNG in deck order; `export zip --all --out FILE.zip`: every built version.
-- In the live gallery the user can do the same with the Export button; it opens a macOS save dialog each time.
+- In the live gallery the user can do the same with the Export button; it opens a save dialog each time (or a browser download where no dialog is available).
 - `drafter export png --selected --out DIR` for loose slide images; `export html <page>/<attempt> --out DIR` for a single self-contained HTML file.
 
 ## 8. Asking questions

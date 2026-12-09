@@ -13,10 +13,11 @@ It works with **Claude Code, Codex and Antigravity**. All state lives in your pr
 
 ## Requirements
 
-- macOS 11 or later
-- Xcode Command Line Tools (`xcode-select --install`). These provide `python3` (3.9 or later) and `swiftc`.
+- macOS 11 or later, or Windows 10/11 (**Windows support is experimental** until it is verified on real machines).
+- Python 3.9 or later. macOS: the Command Line Tools' `python3` (`xcode-select --install`) is enough. Windows: the python.org installer; run commands with `py -3`.
+- A Chromium browser: Google Chrome, Microsoft Edge (preinstalled on Windows) or Chromium. Pages are rendered by it headless, with a temporary profile and no window; your own browser profile is never used.
 
-Nothing else. Pages are rendered by macOS WebKit through a small Swift helper, compiled from source on first use. No Chrome, Node, pip packages or network access are needed while building.
+Nothing else: no Node, pip packages or network access while building. PDF merging and checks use the bundled [pypdf](https://pypi.org/project/pypdf/). Optional: PowerPoint, Keynote (macOS) or LibreOffice to read presentation references. Run `drafter.py doctor` to check everything.
 
 ## Install
 
@@ -56,7 +57,8 @@ Talk to your agent in the project folder:
 The agent runs the bundled script, which you can also run yourself:
 
 ```bash
-python3 ~/.agents/skills/pdf-drafter/scripts/drafter.py status
+python3 ~/.agents/skills/pdf-drafter/scripts/drafter.py status      # macOS
+py -3 "%USERPROFILE%/.agents/skills/pdf-drafter/scripts/drafter.py" status   # Windows
 ```
 
 ## Style references and settings
@@ -73,7 +75,7 @@ Open **⚙ Settings** to change view preferences and, in live mode, save workspa
 
 During setup the agent asks about gallery mode, draft count and slot assignments, style references, and who should maintain the library. Opening the gallery uses the saved mode. Live is the default and runs on 127.0.0.1. Several projects can have live galleries open at once.
 
-- **Live** (the URL): *Select* and *Feedback* save immediately. **Export ▾** saves a PDF of the deck, a Zip of the selected images, or a Zip of every version's images; a macOS save dialog asks where each time.
+- **Live** (the URL): *Select* and *Feedback* save immediately. **Export ▾** saves a PDF of the deck, a Zip of the selected images, or a Zip of every version's images; a save dialog asks where each time (where none is available, the browser downloads the file).
 - **File** (`_gallery/index.html`): read-only, shown by a "File mode · read-only" badge next to the title. Select, Feedback and Export look disabled; hover them for an explanation, click them to copy a sentence to paste to your agent. The PDF can always be built by the agent or with `drafter.py export pdf` / `deck build`, with or without the gallery.
 
 Switch between **Slides** and **Library** at the top. The left sidebar lists pages or sheets and has a **⚙ Settings** button at the bottom. Open a draft to view its HTML, image (2x), and report. For library drafts, the HTML opens with the styles saved at build time. The viewer can also load the current styles.
@@ -106,3 +108,5 @@ _gallery/         generated gallery
 ## License
 
 GPL-3.0. See [LICENSE](LICENSE).
+
+Bundled third-party code in `scripts/drafter/_vendor/` keeps its own license: pypdf 6.21.4 (BSD-3-Clause, `_vendor/pypdf/LICENSE`) and typing_extensions 4.16.0 (PSF-2.0, `_vendor/typing_extensions.LICENSE`). See `_vendor/README.md`.

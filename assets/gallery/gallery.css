@@ -458,6 +458,7 @@ body.stale .band-unsel { opacity: .45; cursor: not-allowed; }
 .sheet-section.folded > summary { cursor: pointer; font-weight: 650; }
 .sheet-section.folded[open] > summary { margin-bottom: 10px; }
 .badge.revision { background: #f6e7cf; color: #764700; }
+.badge.engine { background: #e8e6f3; color: #3d3570; }
 .badge.ui { background: #eee4fb; color: #65339a; }
 .dot.needs-ui { background: var(--fb); }
 .status.needs-ui { color: #65339a; }

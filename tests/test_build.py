@@ -1,8 +1,9 @@
-"""Static URL scan (always) and WebKit builds, deck, export (macOS with swiftc only)."""
+"""Static URL scan (always) and Chrome builds, deck, export (needs a Chromium browser)."""
 from __future__ import annotations
 
 import json
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -44,7 +45,7 @@ class StaticScanTest(unittest.TestCase):
             self.assertIn(u, urls)
 
 
-@unittest.skipUnless(can_render(), "needs macOS + swiftc (set PDF_DRAFTER_SKIP_RENDER to skip)")
+@unittest.skipUnless(can_render(), "needs Chrome, Edge or Chromium (set PDF_DRAFTER_SKIP_RENDER to skip)")
 class BuildTest(WorkspaceCase):
     use_library = False  # The existing HTML fixtures use the d1 shared styles.
     def setUp(self) -> None:
@@ -92,7 +93,8 @@ class BuildTest(WorkspaceCase):
         self.assertIn("external_requests", r["errors"])
         details = " ".join(i["detail"] for i in r["checks"]["external_requests"]["items"])
         self.assertIn("https://example.com/x.png", details)
-        self.assertIn("fetch https://example.com/api", details)
+        self.assertIn("https://example.com/api", details)
+        self.assertIn("runtime request:", details)
 
     def test_blur_as_error_and_check_off(self) -> None:
         cfg = json.loads(self.read("drafter.json"))
@@ -105,76 +107,109 @@ class BuildTest(WorkspaceCase):
         self.assertEqual(r["errors"], ["blur_effects"])
         self.assertEqual(r["checks"]["min_font_px"]["status"], "off")
 
-    def test_gradient_alpha(self) -> None:
-        """WebKit createPDF drops gradient alpha: translucent CSS gradients and SVG stops must fail."""
-        bad = {
-            "a": "background: linear-gradient(transparent 62%, rgba(123,92,184,.16) 62%)",
-            "b": "background: linear-gradient(rgba(123,92,184,0) 62%, rgba(123,92,184,.16) 62%)",
-            "e": "background: linear-gradient(90deg, rgba(0,0,255,.2), rgba(255,0,0,.6))",
-            "m": "-webkit-mask-image: radial-gradient(#000, transparent)",
-            "h": "background: linear-gradient(#ff000080, #00f)",
-            "n": "background: linear-gradient(transparent 50%, red 50%) no-repeat; background-size: 50% 100%",
-            "s": "background: linear-gradient(transparent 50%, red 50%); background-size: 100% 100%",
-        }
-        good = {
-            "c": "background: linear-gradient(#fff 62%, #ede8f6 62%)",
-            "d": "background: rgba(123,92,184,.16)",
-            "f": "box-shadow: inset 0 -14px 0 rgba(123,92,184,.16)",
-            "o": "background: linear-gradient(red, blue); opacity: .5",
-            # really tiled gradients keep their alpha in WebKit PDFs
-            "t": "background-image: radial-gradient(circle, #99a 3px, transparent 4px); background-size: 24px 24px; height: 60px",
-            "x": "background: linear-gradient(transparent 50%, rgba(0,0,255,.5) 50%); background-size: 100% 20px; height: 60px",
-        }
-        def page(rules: dict, extra: str = "") -> str:
-            spans = "".join('<p class="%s">%s</p>' % (k, k) for k in rules)
-            css = "".join(".%s{%s}" % (k, v) for k, v in rules.items())
-            return GOOD_HTML.replace("</section>", spans + extra + "</section>"), css
-
-        html, css = page(good, '<svg width="10" height="10"><defs><linearGradient id="ok">'
-                                '<stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/>'
-                                '</linearGradient></defs><rect width="10" height="10" fill="url(#ok)"/></svg>')
-        self.write_attempt("s01", "r01-a", html, css)
-        r = self.build("r01-a", 0)
-        self.assertEqual(r["checks"]["gradient_alpha"]["status"], "pass")
-
-        html, css = page(bad)
-        self.write_attempt("s01", "r01-b", html, css + ".page::before{content:'';background:linear-gradient(transparent,red)}")
-        r = self.build("r01-b", 1)
-        self.assertEqual(r["errors"], ["gradient_alpha"])
-        sels = " ".join(i["selector"] for i in r["checks"]["gradient_alpha"]["items"])
-        for k in bad:
-            self.assertIn("p.%s" % k, sels)
-        self.assertIn("::before", sels)
-
-        svg = ('<svg width="300" height="100"><defs>'
-               '<linearGradient id="g1"><stop offset="0" stop-color="#00f" stop-opacity=".2"/>'
-               '<stop offset="1" stop-color="#f00"/></linearGradient>'
-               '<radialGradient id="g2"><stop offset="0" stop-color="rgba(0,0,255,0.2)"/>'
-               '<stop offset="1" stop-color="#f00"/></radialGradient></defs>'
-               '<rect width="100" height="100" fill="url(#g1)"/><circle cx="200" cy="50" r="50" fill="url(#g2)"/></svg>')
-        self.write_attempt("s01", "r01-c", GOOD_HTML.replace("</section>", svg + "</section>"))
-        r = self.build("r01-c", 1)
-        self.assertEqual(r["errors"], ["gradient_alpha"])
-        details = " ".join(i["detail"] for i in r["checks"]["gradient_alpha"]["items"])
-        self.assertIn("stop-opacity", details)
-        self.assertIn("stop-color", details)
-        sels = " ".join(i["selector"] for i in r["checks"]["gradient_alpha"]["items"])
-        self.assertIn("#g1", sels)
-        self.assertIn("#g2", sels)
-
+    def test_gradient_alpha_retired(self) -> None:
+        """3.0 renders with Chrome, which keeps gradient alpha: the WebKit-only check is gone and an old
+        checks.gradient_alpha setting (even an invalid one) is ignored."""
+        html = GOOD_HTML.replace("</section>", '<p class="a">a</p><svg width="10" height="10"><defs>'
+                                 '<linearGradient id="g1"><stop offset="0" stop-color="#00f" stop-opacity=".2"/>'
+                                 '<stop offset="1" stop-color="#f00"/></linearGradient></defs>'
+                                 '<rect width="10" height="10" fill="url(#g1)"/></svg></section>')
+        self.write_attempt("s01", "r01-a", html, ".a{background:linear-gradient(transparent 62%, rgba(123,92,184,.16) 62%)}")
         cfg = json.loads(self.read("drafter.json"))
-        self.assertEqual(cfg["checks"]["gradient_alpha"], "error")
-        cfg["checks"]["gradient_alpha"] = "warn"
-        (self.ws / "drafter.json").write_text(json.dumps(cfg))
-        r = self.build("r01-c", 0)
-        self.assertEqual(r["warnings"], ["gradient_alpha"])
-        cfg["checks"]["gradient_alpha"] = "off"
-        (self.ws / "drafter.json").write_text(json.dumps(cfg))
-        r = self.build("r01-c", 0)
-        self.assertEqual(r["checks"]["gradient_alpha"]["status"], "off")
+        self.assertNotIn("gradient_alpha", cfg["checks"])
         cfg["checks"]["gradient_alpha"] = "maybe"
         (self.ws / "drafter.json").write_text(json.dumps(cfg))
-        self.build("r01-c", 2)
+        r = self.build("r01-a", 0)
+        self.assertNotIn("gradient_alpha", r["checks"])
+        self.assertEqual(r["errors"], [])
+
+    def test_type3_bitmap_fails_vector_warns(self) -> None:
+        """Decision A (2026-12-09): Type 3 with bitmap glyphs (color emoji) or without ToUnicode fails;
+        Type 3 vector outlines with ToUnicode (Chrome on macOS writes Apple SD Gothic Neo so) only warn."""
+        self.write_attempt("s01", "r01-a", GOOD_HTML.replace("</section>", "<p>emoji \U0001F600</p></section>"))
+        r = self.build("r01-a", 1)
+        self.assertIn("type3_fonts", r["errors"])
+        self.assertIn("bitmap glyphs", r["checks"]["type3_fonts"]["items"][0]["detail"])
+        self.fill_meta("s01", "r01-a", exceptions=[{"check": "type3_fonts", "reason": "approved"}])
+        r = self.build("r01-a", 0)  # meta.exceptions still turns it into a warning
+        self.assertIn("type3_fonts", r["warnings"])
+        if sys.platform == "darwin":
+            self.write_attempt("s01", "r01-b", GOOD_HTML.replace(
+                "</section>", "<p style=\"font-family:'Apple SD Gothic Neo'\">한글 문단</p></section>"))
+            r = self.build("r01-b", 0)
+            self.assertEqual(r["warnings"], ["type3_fonts"])
+            self.assertIn("local font file", r["checks"]["type3_fonts"]["message"])
+
+    def test_engine_fields_sizes_and_png(self) -> None:
+        import struct
+        self.write_attempt("s01", "r01-a", GOOD_HTML)
+        r = self.build("r01-a", 0)
+        self.assertIn(r["engine"], ("chrome", "edge", "chromium"))
+        self.assertTrue(r["engine_version"])
+        self.assertTrue(r["os"])
+        self.assertEqual(r["pdf"]["size_pt"], [1440, 810])
+        out = self.attempt("s01", "r01-a") / "out"
+        self.assertEqual(struct.unpack(">II", (out / "page.png").read_bytes()[16:24]), (1920, 1080))
+        self.assertEqual(struct.unpack(">II", (out / "page@2x.png").read_bytes()[16:24]), (3840, 2160))
+        self.assertGreater(r["pdf"]["text_chars"], 0)
+        self.assertTrue(all(f["embedded"] and f["subtype"] != "Type3" for f in r["pdf"]["fonts"]))
+
+    def test_outside_root_blocked_and_websocket(self) -> None:
+        outside = self.tmp / "outside.css"
+        outside.write_text("h1{color:red}")
+        rel = "../" * 5 + "outside.css"
+        html = GOOD_HTML.replace("</head>", '<link rel="stylesheet" href="%s"></head>' % rel).replace(
+            "</section>", '<script>try{new WebSocket("wss://example.com/s")}catch(e){}</script></section>')
+        self.write_attempt("s01", "r01-a", html)
+        r = self.build("r01-a", 1)
+        details = " ".join(i["detail"] for i in r["checks"]["external_requests"]["items"])
+        self.assertIn("outside-workspace file://", details)
+        self.assertIn("websocket wss://example.com/s", details)
+
+    def test_timeout_and_no_leftover_browser(self) -> None:
+        import subprocess
+        html = GOOD_HTML.replace("</section>", "<script>window.onload=function(){while(true){}}</script></section>")
+        self.write_attempt("s01", "r01-a", html)
+        cfg_env = dict(__import__("os").environ, PDF_DRAFTER_RENDER_TIMEOUT="5")
+        from helpers import DRAFTER_PY
+        import sys
+        p = subprocess.run([sys.executable, str(DRAFTER_PY), "build", "s01/r01-a", "--json"], cwd=str(self.ws),
+                           capture_output=True, encoding="utf-8", env=cfg_env, timeout=120)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        r = json.loads(p.stdout)
+        self.assertIn("timed out", r["checks"]["render"]["items"][0]["detail"])
+        # the headless browser and its profile are gone
+        cache = Path(cfg_env.get("PDF_DRAFTER_CACHE") or __import__("drafter.render", fromlist=["x"]).cache_root())
+        left = subprocess.run(["ps", "-ax", "-o", "command"], capture_output=True, encoding="utf-8").stdout
+        self.assertNotIn(str(cache / "profile-"), left)
+
+    def test_deck_keeps_other_engine_pdf(self) -> None:
+        self.write_attempt("s01", "r01-a", GOOD_HTML)
+        self.build("r01-a", 0)
+        self.cli("select", "s01", "r01-a")
+        cfg = json.loads(self.read("drafter.json"))
+        cfg["decks"]["main"]["pages"] = ["s01"]
+        (self.ws / "drafter.json").write_text(json.dumps(cfg))
+        # pretend the attempt was built by pdf-drafter 2.x (WebKit): no engine fields
+        bpath = self.attempt("s01", "r01-a") / "out" / "build.json"
+        b = json.loads(bpath.read_text())
+        for k in ("engine", "engine_version", "os"):
+            b.pop(k)
+        bpath.write_text(json.dumps(b))
+        pdf_before = (self.attempt("s01", "r01-a") / "out" / "page.pdf").read_bytes()
+        r = self.cli("deck", "build")
+        self.assertEqual(r["rebuilt"], [])
+        self.assertEqual(r["other_engine"], [{"page": "s01", "attempt": "r01-a", "engine": "webkit", "stale": False}])
+        self.assertTrue(any("--rebuild-engine" in w for w in r["warnings"]))
+        self.assertEqual((self.attempt("s01", "r01-a") / "out" / "page.pdf").read_bytes(), pdf_before)
+        data = (self.ws / "_gallery" / "data.js").read_text()
+        self.assertIn('"engine": "webkit"', data)
+        r = self.cli("deck", "build", "--rebuild-engine", "--compress", "--quality", "0.5")
+        self.assertEqual(r["rebuilt"], ["s01/r01-a"])
+        self.assertEqual(r["other_engine"], [])
+        self.assertTrue(r["compressed"]["lossless"])
+        self.assertIn("lossless only since 3.0", " ".join(r["notes"]))
+        self.assertTrue(json.loads(bpath.read_text())["engine"])
 
     def test_meta_validation(self) -> None:
         self.write_attempt("s01", "r01-a", GOOD_HTML)
@@ -240,6 +275,7 @@ class BuildTest(WorkspaceCase):
         import os
         import struct
         import threading
+        import urllib.error
         import urllib.request
         import zipfile
         from unittest import mock
@@ -318,6 +354,19 @@ class BuildTest(WorkspaceCase):
                 self.assertEqual(Path(res["path"]).name, "Test_all-versions.zip")
             with mock.patch.dict(os.environ, {"PDF_DRAFTER_SAVE_PATH": "-"}):
                 self.assertEqual(post({"kind": "zip_all"}), {"ok": False, "cancelled": True})
+            # no save dialog (Linux, or the dialog fails): one-time browser download
+            with mock.patch.dict(os.environ, {"PDF_DRAFTER_SAVE_PATH": "download"}):
+                res = post({"kind": "pdf", "deck": "main"})
+                self.assertTrue(res["ok"], res)
+                self.assertEqual(res["name"], "deck.pdf")
+                self.assertTrue(res["download"].startswith("/api/export/"))
+                url = "http://127.0.0.1:%d%s" % (srv.port, res["download"])
+                with urllib.request.urlopen(url, timeout=30) as resp:
+                    self.assertTrue(resp.read().startswith(b"%PDF"))
+                    self.assertIn("attachment", resp.headers["Content-Disposition"])
+                with self.assertRaises(urllib.error.HTTPError):  # one time only
+                    urllib.request.urlopen(url, timeout=30)
+                self.assertEqual(list((self.ws / ".drafter" / "exports").iterdir()), [])
         finally:
             srv.shutdown()
             srv.server_close()

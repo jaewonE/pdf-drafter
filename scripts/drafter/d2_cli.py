@@ -94,10 +94,12 @@ def library_command(args):
         lines.extend("error: " + error for error in data["errors"])
         return data, lines, 0 if data["ok"] else 1
     catalog = library.load_catalog(ws)
-    errors = library.check_catalog(ws, catalog)
+    warnings = []
+    errors = library.check_catalog(ws, catalog, warnings)
     if not errors:
         library.generate(ws, catalog)
-    return {"errors": errors}, errors or ["library check passed"], 1 if errors else 0
+    lines = errors or ["library check passed"]
+    return {"errors": errors, "warnings": warnings}, lines + ["warning: " + w for w in warnings], 1 if errors else 0
 
 
 def theme_command(args):

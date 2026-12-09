@@ -28,10 +28,14 @@ DEFAULT_CHECKS = {
     "type3_fonts": True,
     "external_requests": True,
     "blur_effects": "warn",
-    "gradient_alpha": "error",
 }
 
-LEVEL_CHECKS = ("blur_effects", "gradient_alpha")  # "error" | "warn" | "off"
+LEVEL_CHECKS = ("blur_effects",)  # "error" | "warn" | "off"
+# Checks that older tools had. Their settings are ignored (and removed by `migrate`).
+RETIRED_CHECKS = ("gradient_alpha",)  # WebKit PDF defect; Chrome keeps gradient alpha (d3.0)
+
+# Older formats this tool still reads as is. `migrate` rewrites them to FORMAT_VERSION.
+COMPATIBLE_FORMATS = (1,)
 
 META_STATUSES = ("pending", "done", "failed", "needs-ui")
 
@@ -82,11 +86,15 @@ class Workspace:
 
     def check_version(self) -> None:
         v = self.config.get("format_version")
-        if v != FORMAT_VERSION:
+        if v != FORMAT_VERSION and v not in COMPATIBLE_FORMATS:
             if isinstance(v, int) and v > FORMAT_VERSION:
                 raise DrafterError("workspace format_version %s is newer than this tool (%d); update pdf-drafter"
                                    % (v, FORMAT_VERSION))
             raise DrafterError("workspace format_version %r is not %d; run `migrate`" % (v, FORMAT_VERSION))
+
+    @property
+    def needs_migrate(self) -> bool:
+        return self.config.get("format_version") != FORMAT_VERSION
 
     def validate_config(self) -> None:
         c = self.config
@@ -176,6 +184,8 @@ class Workspace:
     def checks(self) -> dict:
         merged = dict(DEFAULT_CHECKS)
         merged.update(self.config.get("checks") or {})
+        for name in RETIRED_CHECKS:
+            merged.pop(name, None)
         return merged
 
     @property

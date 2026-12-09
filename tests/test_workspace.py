@@ -15,7 +15,7 @@ class InitTest(WorkspaceCase):
                     "rules/README.md", ".gitignore", "pages/s01/BRIEF.md", "pages/s01/refs", "pages/s01/attempts"):
             self.assertTrue((self.ws / rel).exists(), rel)
         cfg = json.loads(self.read("drafter.json"))
-        self.assertEqual(cfg["format_version"], 1)
+        self.assertEqual(cfg["format_version"], 2)
         self.assertEqual(cfg["size"], {"width": 1920, "height": 1080})
         self.assertEqual(cfg["decks"]["main"]["pages"], ["s01"])
         self.assertIn("--page-w: 1920px", self.read("shared/styles/tokens.css"))

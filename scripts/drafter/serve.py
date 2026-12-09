@@ -7,14 +7,19 @@ GET  /api/data               -> the data object (mode "live")
 GET  /api/ping               -> {ok, workspace_root, title, version} (no token needed; DESIGN §12.7)
 GET  /api/settings           -> current settings\nPOST /api/settings {key: value, ...}\nPOST /api/select {page, attempt, note} | /api/unselect {page}
 POST /api/feedback {page, attempt, text} | /api/feedback/dismiss {id}
-POST /api/export {kind: "pdf"|"zip_selected"|"zip_all", deck?} -> macOS save dialog, then write there.
-     {ok:true, path, ...} | {ok:false, cancelled:true} | {ok:false, error, missing?}
+POST /api/export {kind: "pdf"|"zip_selected"|"zip_all", deck?} -> save dialog (macOS osascript, Windows
+     PowerShell), then write there. {ok:true, path, ...} | {ok:false, cancelled:true} | {ok:false, error, missing?}
+     Without a usable dialog: {ok:true, download: "/api/export/<id>", name} and the file is kept for one
+     download (GET /api/export/<id>, random id, no token header needed, Content-Disposition: attachment).
+POST /api/shutdown           -> stops the server; needs header X-Drafter-Stop (the stop token in serve.json)
 All other /api/* calls need header X-Drafter-Token. Paths outside the workspace and any path segment
 starting with "." (.history, .git, .drafter, locks) return 404.
 
-A running server records itself in <workspace>/.drafter/serve.json (pid, port, url, token hash, start
-time, workspace root). `serve` reuses a live server of the same workspace instead of starting another;
-`serve --status` / `serve --stop` read the same file. The file is removed when the server stops.
+A running server records itself in <workspace>/.drafter/serve.json (pid, port, url, token hash, stop token,
+start time, workspace root). `serve` reuses a live server of the same workspace instead of starting another;
+`serve --status` / `serve --stop` read the same file. A server counts as running only when /api/ping on its
+port names this workspace (no process signals: they do not work the same on Windows). The file is removed
+when the server stops.
 """
 from __future__ import annotations
 
@@ -36,7 +41,7 @@ from urllib.parse import unquote, urlsplit
 
 from . import TOOL_VERSION, actions, settings
 from .gallery import build_data, data_js, refresh_quiet, write_gallery
-from .util import DrafterError, file_lock, now_iso, write_json_atomic
+from .util import IS_WINDOWS, DrafterError, file_lock, now_iso, write_json_atomic
 from .workspace import Workspace
 
 MAX_BODY = 1024 * 1024
@@ -52,6 +57,8 @@ class DrafterServer(ThreadingHTTPServer):
         self.token = token
         self.write_lock = threading.Lock()
         self.export_lock = threading.Lock()  # one save dialog at a time
+        self.stop_token = secrets.token_urlsafe(24)
+        self.downloads: Dict[str, Tuple[Path, str]] = {}  # id -> (file, name) for the download fallback
         super().__init__(addr, Handler)
 
     def handle_error(self, request, client_address) -> None:
@@ -179,7 +186,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/ping":
             ws = self.server.ws
             return self._json(200, {"ok": True, "workspace_root": str(ws.root), "title": ws.title,
-                                    "version": TOOL_VERSION})
+                                    "version": TOOL_VERSION, "pid": os.getpid()})
+        if path.startswith("/api/export/"):
+            return self._download(path[len("/api/export/"):])
         if path.startswith("/api/"):
             if not self._token_ok():
                 return self._err(403, "missing or wrong X-Drafter-Token")
@@ -220,6 +229,27 @@ class Handler(BaseHTTPRequestHandler):
             return self._err(404, "not found")
         self._send(200, body, ctype)
 
+    def _download(self, key: str) -> None:
+        """One-time download of an export prepared when no save dialog was available."""
+        item = self.server.downloads.pop(key, None) if re.fullmatch(r"[A-Za-z0-9_-]{16,}", key) else None
+        if item is None:
+            return self._err(404, "not found")
+        f, name = item
+        try:
+            body = f.read_bytes()
+        except OSError:
+            return self._err(404, "not found")
+        finally:
+            try:
+                f.unlink()
+            except OSError:
+                pass
+        from urllib.parse import quote
+        ascii_name = re.sub(r'[^A-Za-z0-9._-]', "_", name) or "export"
+        ctype = "application/pdf" if name.lower().endswith(".pdf") else "application/zip"
+        self._send(200, body, ctype, {"Content-Disposition": "attachment; filename=\"%s\"; filename*=UTF-8''%s"
+                                      % (ascii_name, quote(name))})
+
     def _gallery_index(self) -> None:
         idx = self.server.ws.gallery_dir / "index.html"
         if not idx.is_file():
@@ -234,6 +264,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok() or not self._origin_ok():
             return self._err(403, "bad host or origin")
         path = urlsplit(self.path).path
+        if path == "/api/shutdown":
+            got = self.headers.get("X-Drafter-Stop") or ""
+            if not hmac.compare_digest(got.encode(), self.server.stop_token.encode()):
+                return self._err(403, "missing or wrong X-Drafter-Stop")
+            self._json(200, {"ok": True, "stopping": True})
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
         if not self._token_ok():
             return self._err(403, "missing or wrong X-Drafter-Token")
         route = POST_ROUTES.get(path)
@@ -263,7 +300,7 @@ class Handler(BaseHTTPRequestHandler):
 def do_export(srv: DrafterServer, d: dict) -> dict:
     """Precheck, ask where to save (no lock held while the dialog is open), then write."""
     from .export import EXPORT_KINDS, default_name, export_precheck, run_export
-    from .savedialog import ask_save_path
+    from .savedialog import DialogUnavailable, ask_save_path
     kind = _str(d, "kind")
     if kind not in EXPORT_KINDS:
         raise DrafterError("kind must be one of: %s" % ", ".join(EXPORT_KINDS))
@@ -275,12 +312,25 @@ def do_export(srv: DrafterServer, d: dict) -> dict:
         export_precheck(ws, kind, deck)
         prompts = {"pdf": "Export PDF", "zip_selected": "Export selected images (zip)",
                    "zip_all": "Export images of all versions (zip)"}
-        path = ask_save_path(default_name(ws, kind, deck), prompts[kind])
+        name = default_name(ws, kind, deck)
+        download = None
+        try:
+            path = ask_save_path(name, prompts[kind])
+        except DialogUnavailable:
+            # No save dialog here (or it failed): write to a private file, the browser downloads it.
+            download = secrets.token_urlsafe(18)
+            folder = ws.runtime_dir / "exports"
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / ("%s%s" % (download, Path(name).suffix))
         if path is None:
             return {"ok": False, "cancelled": True}
         with srv.write_lock:
             ws = Workspace.load(srv.ws.root)
             r = run_export(ws, kind, deck, path, log=lambda s: None)
+        if download is not None:
+            srv.downloads[download] = (Path(r["path"]), name)
+            r = dict(r)
+            r.update(download="/api/export/" + download, name=name, path=None)
         if kind == "pdf":
             from .gallery import refresh_quiet
             refresh_quiet(ws)
@@ -306,18 +356,6 @@ def make_server(ws: Workspace, port: int, tries: int = 20, token: Optional[str] 
 
 def serve_file(ws: Workspace) -> Path:
     return ws.runtime_dir / "serve.json"
-
-
-def _pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    return True
 
 
 def ping(port: int, timeout: float = 2.0) -> Optional[dict]:
@@ -350,9 +388,8 @@ def running_server(ws: Workspace, cleanup: bool = True) -> Optional[dict]:
         return None
     ok = False
     if isinstance(rec, dict) and isinstance(rec.get("pid"), int) and isinstance(rec.get("port"), int):
-        if _pid_alive(rec["pid"]):
-            p = ping(rec["port"])
-            ok = p is not None and p.get("workspace_root") == str(ws.root)
+        p = ping(rec["port"])
+        ok = p is not None and p.get("workspace_root") == str(ws.root) and p.get("pid", rec["pid"]) == rec["pid"]
     if ok:
         return rec
     if cleanup:
@@ -369,6 +406,7 @@ def _write_serve_file(ws: Workspace, srv: DrafterServer, url: str) -> None:
         "port": srv.port,
         "url": url,
         "token_sha256": hashlib.sha256(srv.token.encode("utf-8")).hexdigest(),
+        "stop_token": srv.stop_token,
         "started": now_iso(),
         "workspace_root": str(ws.root),
     })
@@ -386,33 +424,48 @@ def _remove_serve_file(ws: Workspace) -> None:
 
 
 def _open(url: str) -> None:
-    import subprocess
-    subprocess.run(["open", url], check=False)
+    from .util import open_url
+    open_url(url)
 
 
 def serve_status(ws: Workspace) -> Optional[dict]:
     return running_server(ws)
 
 
+def request_shutdown(port: int, stop_token: str, timeout: float = 5.0) -> bool:
+    """POST /api/shutdown with the stop token; True when the server accepted."""
+    import http.client
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        conn.request("POST", "/api/shutdown", body=b"{}", headers={
+            "Host": "127.0.0.1:%d" % port, "Content-Type": "application/json", "X-Drafter-Stop": stop_token})
+        resp = conn.getresponse()
+        resp.read(65536)
+        return resp.status == 200
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
 def serve_stop(ws: Workspace, wait: float = 10.0) -> Optional[dict]:
-    """SIGTERM the verified server of this workspace and wait for it to exit. None when none runs."""
+    """Ask the verified server of this workspace to stop (POST /api/shutdown) and wait until it no
+    longer answers. None when none runs. Never signals a process (a stale pid may be reused)."""
     rec = running_server(ws)
     if rec is None:
         return None
-    pid = rec["pid"]
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
     f = serve_file(ws)
+    token = rec.get("stop_token")
+    if isinstance(token, str) and token:
+        request_shutdown(rec["port"], token)
+    elif not IS_WINDOWS:
+        # serve.json from pdf-drafter < 3.0 has no stop token: the old SIGTERM path, ping-verified above.
+        try:
+            os.kill(rec["pid"], signal.SIGTERM)
+        except OSError:
+            pass
 
     def gone() -> bool:
-        # A zombie (exited, not yet reaped by its parent) still passes kill(pid, 0): the server
-        # removing its own serve.json and no longer answering also counts as stopped.
-        if not _pid_alive(pid):
-            return True
-        if f.exists():
-            return False
         return ping(rec["port"], timeout=0.5) is None
 
     deadline = time.monotonic() + wait
@@ -451,7 +504,7 @@ def serve(ws: Workspace, port: int, open_browser: bool, log=print, on_reuse=None
             _open(rec["url"])
         return 0
     prev_term = None
-    if threading.current_thread() is threading.main_thread():
+    if threading.current_thread() is threading.main_thread() and hasattr(signal, "SIGTERM") and not IS_WINDOWS:
         def _on_term(signum, frame):  # `serve --stop` -> same clean exit as Ctrl+C
             raise KeyboardInterrupt
         prev_term = signal.signal(signal.SIGTERM, _on_term)
