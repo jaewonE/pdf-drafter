@@ -1,7 +1,7 @@
-"""CLI adapters for references, settings and the design library."""
+"""CLI adapters for references, settings, roster and the design library."""
 from __future__ import annotations
 
-from . import library, ref_inputs, settings, sheets, ui_requests
+from . import library, ref_inputs, roster, settings, sheets, ui_requests
 from .gallery import refresh_quiet
 from .util import DrafterError, dumps
 from .workspace import Workspace
@@ -29,6 +29,27 @@ def config_command(args):
     return {"key": args.key, "value": values[args.key]}, lines, 0
 
 
+def roster_command(args):
+    ws = _ws(args)
+    cmd = getattr(args, "roster_cmd", None)
+    if cmd == "set":
+        entry = roster.set_role(ws, args.role, args.address, args.contact)
+        line = "%s = %s" % (args.role, entry["address"])
+        if entry.get("contact"):
+            line += "  (%s)" % entry["contact"]
+        return {"role": args.role, "entry": entry}, [line], 0
+    if cmd == "clear":
+        data = roster.clear_roster(ws, args.role)
+        msg = "cleared %s" % args.role if args.role else "roster cleared"
+        return {"roster": data}, [msg], 0
+    data = roster.load_roster(ws)
+    lines = [
+        "%s  %s  %s" % (role, data[role]["address"], data[role].get("contact") or "(no contact template)")
+        for role in roster.ROLES if role in data
+    ] or ["roster empty"]
+    return {"roster": data}, lines, 0
+
+
 def reference_command(args):
     ws = _ws(args)
     if args.action == "add":
@@ -40,7 +61,7 @@ def reference_command(args):
         refresh_quiet(ws)
         return {"references": refs, "messages": messages}, messages, 0
     if args.action == "crop":
-        files = ref_inputs.crop_ref(ws, args.name, args.page, args.rect)
+        files = ref_inputs.crop_ref(ws, args.name, args.page, args.rect, args.grid, args.inset)
         return {"files": files}, files, 0
     if args.action == "prompt":
         text = ref_inputs.ref_prompt(ws, args.name)
@@ -64,23 +85,61 @@ def library_command(args):
         refresh_quiet(ws)
         return data, ["snapshot: " + data["snapshot"], "library rev: " + data["rev"]], 0
     if cmd == "log":
-        text = ui_requests.read_log(ws, args.since_last)
-        return {"log": text}, [text.rstrip()] if text else [], 0
+        text = ui_requests.read_log(ws, args.since_last, args.reader)
+        return {"log": text, "reader": args.reader}, [text.rstrip()] if text else [], 0
     if cmd == "request":
-        data = ui_requests.request_ui(ws, args.page, args.attempt, args.reason)
+        data = ui_requests.request_ui(ws, args.page, args.attempt, args.reason, args.reply_to)
         refresh_quiet(ws)
         return data, ["waiting for UI request #%s · %s" % (data["request"], data["path"])], 0
+    if cmd == "queue":
+        items = ui_requests.queue_ui(ws)
+        lines = [
+            "#%s  %s/%s  reply-to %s  %s" % (
+                r["request"], r["page"], r["attempt"], r["reply_to"] or "(none)", r["reason"]
+            )
+            for r in items
+        ] or ["queue empty"]
+        return {"requests": items}, lines, 0
+    if cmd == "wait":
+        data = ui_requests.wait_ui(ws, args.number, args.timeout, args.interval)
+        return data, [data["answer"].rstrip()] if data["answer"] else [], 0
     if cmd == "answer":
         items = [item.strip() for item in (args.items or "").split(",") if item.strip()]
         data = ui_requests.answer_ui(ws, args.number, args.verdict, args.note, items)
         refresh_quiet(ws)
-        return data, ["UI request #%s answered: %s" % (args.number, args.verdict)], 0
+        lines = ["UI request #%s answered: %s" % (data["request"], data["action"])]
+        if data.get("reply_to"):
+            lines.append("reply to: %s" % data["reply_to"])
+        else:
+            lines.append("reply to: orchestrator (not registered)")
+        if data.get("reply"):
+            lines.append("reply: %s" % data["reply"])
+        return data, lines, 0
+    if cmd == "round-closed":
+        rec = ui_requests.round_closed(ws)
+        return {"last_round_end": rec}, [
+            "round closed recorded (rev %s, last request #%04d)" % (rec["rev"], rec["last_request"])
+        ], 0
     if cmd == "prompt":
-        counts = {"init": 0, "answer": 1, "apply": 2, "round-end": 1}
-        if len(args.values) != counts[args.task]:
-            raise DrafterError("lib prompt %s requires %d argument(s)" % (args.task, counts[args.task]))
-        text = ui_requests.agent_prompt(ws, args.task, args.values)
-        return {"prompt": text}, [text.rstrip()], 0
+        if args.task == "round-end":
+            if len(args.values) > 1:
+                raise DrafterError("lib prompt round-end takes at most 1 argument (optional legacy page)")
+        else:
+            counts = {"session": 0, "init": 0, "answer": 1, "apply": 2}
+            if len(args.values) != counts[args.task]:
+                raise DrafterError("lib prompt %s requires %d argument(s)" % (args.task, counts[args.task]))
+        res = ui_requests.agent_prompt(ws, args.task, args.values, with_common=args.with_common, out=args.out)
+        lines = []
+        if res.get("note"):
+            lines.append("note: " + res["note"])
+        if res.get("nothing_to_do"):
+            lines.append(res["message"])
+            return res, lines, 0
+        if res.get("out"):
+            lines.append("wrote " + res["out"])
+        else:
+            lines.append(res["prompt"].rstrip())
+        return res, lines, 0
     if cmd == "sheet":
         from .build import summary_lines
         data = sheets.build_sheets(ws, args.sheet)
@@ -95,11 +154,14 @@ def library_command(args):
         return data, lines, 0 if data["ok"] else 1
     catalog = library.load_catalog(ws)
     warnings = []
-    errors = library.check_catalog(ws, catalog, warnings)
+    info = []
+    errors = library.check_catalog(ws, catalog, warnings, info)
     if not errors:
         library.generate(ws, catalog)
     lines = errors or ["library check passed"]
-    return {"errors": errors, "warnings": warnings}, lines + ["warning: " + w for w in warnings], 1 if errors else 0
+    return ({"errors": errors, "warnings": warnings, "info": info},
+            lines + ["warning: " + w for w in warnings] + ["info: " + i for i in info],
+            1 if errors else 0)
 
 
 def theme_command(args):
@@ -129,6 +191,16 @@ def register(sub):
     p.add_argument("value")
     config.set_defaults(fn=config_command)
 
+    rst = sub.add_parser("roster", help="manage session agent addresses (ui, orchestrator)")
+    rcmds = rst.add_subparsers(dest="roster_cmd", required=False)
+    p = rcmds.add_parser("set")
+    p.add_argument("role")
+    p.add_argument("address")
+    p.add_argument("--contact", help='messaging command template with {address} and {message}')
+    p = rcmds.add_parser("clear")
+    p.add_argument("role", nargs="?")
+    rst.set_defaults(fn=roster_command)
+
     refs = sub.add_parser("ref", help="add, prepare, crop or list style references")
     cmds = refs.add_subparsers(dest="action", required=True)
     p = cmds.add_parser("add")
@@ -138,7 +210,9 @@ def register(sub):
     p = cmds.add_parser("crop")
     p.add_argument("name")
     p.add_argument("page")
-    p.add_argument("--rect", action="append", required=True)
+    p.add_argument("--rect", action="append")
+    p.add_argument("--grid", help="split evenly into CxR cells (row-major from top-left)")
+    p.add_argument("--inset", type=int, default=0, help="pixels to trim from each edge of a --grid cell")
     cmds.add_parser("list")
     cmds.add_parser("prompt").add_argument("name")
     refs.set_defaults(fn=reference_command)
@@ -156,15 +230,26 @@ def register(sub):
     p.add_argument("page")
     p.add_argument("attempt")
     p.add_argument("--reason", required=True)
+    p.add_argument("--reply-to", dest="reply_to", help="producer address for the UI agent's reply")
+    cmds.add_parser("queue")
+    p = cmds.add_parser("wait")
+    p.add_argument("number")
+    p.add_argument("--timeout", type=float, default=600.0)
+    p.add_argument("--interval", type=float, default=2.0)
     p = cmds.add_parser("answer")
     p.add_argument("number")
     p.add_argument("--action", dest="verdict", choices=ui_requests.ACTIONS, required=True)
     p.add_argument("--note", required=True)
     p.add_argument("--items")
-    cmds.add_parser("log").add_argument("--since-last", action="store_true")
+    p = cmds.add_parser("log")
+    p.add_argument("--since-last", action="store_true")
+    p.add_argument("--reader", choices=ui_requests.LOG_READERS, default="orchestrator")
+    cmds.add_parser("round-closed")
     p = cmds.add_parser("prompt")
-    p.add_argument("task", choices=("init", "answer", "apply", "round-end"))
+    p.add_argument("task", choices=("session", "init", "answer", "apply", "round-end"))
     p.add_argument("values", nargs="*")
+    p.add_argument("--with-common", action="store_true", help="prepend ui-common.md to the task prompt")
+    p.add_argument("--out", help="write the prompt to this file (must not be inside library/)")
     lib.set_defaults(fn=library_command)
 
     theme = sub.add_parser("theme", help="add, list or select the default theme")

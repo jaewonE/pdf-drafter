@@ -150,11 +150,28 @@ Append only. One entry per change or verdict:
 
 | Role | Lifetime | Does | Never does |
 |---|---|---|---|
-| **Orchestrator** | Whole session | Talks with the user, asks the setup questions, writes briefs, starts rounds for pages and sheets, forwards UI requests, reads new `UI_LOG.md` entries after each round and reports them | Edits the library; judges UI requests |
-| **UI agent** | Kept for the session if the host allows; can be replaced at any time | The **only writer** of the library: adds themes, creates/updates/deletes elements, components, layouts and templates, integrates references, answers UI requests, applies selected sheet patches, runs `lib check` | Writes page drafts; asks the user directly |
-| **Producer** | One task | Writes one page draft, one sheet draft (as a patch), or one reference analysis | Edits the library |
+| **Orchestrator** | Whole session | Talks with the user, asks the setup questions, writes briefs, starts rounds for pages and sheets, starts the UI agent once and registers its address, relays a UI request only when no address exists, asks the user what the UI agent needs, reads new `UI_LOG.md` entries after each round and reports them | Edits the library or writes files in it; judges UI requests |
+| **UI agent** | **The whole session**, started once when the library is built; not closed between tasks; replaced only when it stops responding, its context grows too large or the user asks | The **only writer** of the library: adds themes, creates/updates/deletes elements, components, layouts and templates, integrates references, answers UI requests, applies selected sheet patches, runs `lib check` | Writes page drafts; asks the user directly |
+| **Producer** | One task (including any wait for a UI answer) | Writes one page draft, one sheet draft (as a patch), or one reference analysis; sends its UI requests to the UI agent; reports to the orchestrator once, when done | Edits the library |
 
-The UI agent keeps no memory between tasks. Every task starts by reading `library.json`, `LIBRARY.md` (principles and precedents) and the end of `UI_LOG.md`. Its judgment stays consistent because it follows the recorded precedents.
+The files are the UI agent's memory; its conversation is only a cache. A new UI agent reads `library.json`, `LIBRARY.md` (principles and precedents) and the recent `UI_LOG.md` entries before its first task. A UI agent that is kept running starts each task with `drafter lib log --since-last --reader ui` (entries it has not seen, for example after a replacement) and re-reads `library.json` only when `rev` changed since its last task. Its judgment stays consistent because it follows the recorded precedents, not its recollection.
+
+### Messages and the request queue
+
+- **Addresses.** If the host lets agents message each other, the orchestrator registers the UI agent: `drafter roster set ui <address> --contact "<command with {address} and {message}>"`. The roster lives in `.drafter/roster.json` (session data, not part of the workspace's settings). Slot prompts and UI prompts print the contact. Producers give their own address with `lib request --reply-to <address>`.
+- **Queue.** `library/requests/` is the queue: `drafter lib queue` lists unanswered requests, oldest first. A message to the UI agent is only a doorbell. At every task the UI agent answers **every** queued request in number order, so messages that arrive while it is busy are never lost or reordered.
+- **Who tells whom.**
+
+| Event | Sender → receiver | Message |
+|---|---|---|
+| Producer needs a library change | producer → UI agent | `UI request #N` (falls back to the orchestrator when no UI address is registered) |
+| Request answered | UI agent → producer (`reply-to`) | `UI request #N answered: <action>`; without `reply-to`, to the orchestrator |
+| Draft done | producer → orchestrator | one line, including the UI request numbers it used |
+| Library built, round closed, sheet applied | UI agent → orchestrator | one line: what changed, new rev, open warnings, "Needs from user" |
+| A decision belongs to the user | UI agent → orchestrator | "Needs from user: …"; the producer keeps waiting |
+| No answer in time (`lib wait` timeout) | producer → orchestrator | `UI request #N unanswered` |
+
+- **Waiting.** After sending a request, the producer runs `drafter lib wait N` (returns as soon as the answer is appended; prints it). On a timeout it runs it again, up to three times, then reports `UI request #N unanswered` to the orchestrator and keeps waiting. A message from the UI agent may arrive first; either way the producer reads the answer from the request file.
 
 Neither the UI agent nor producers ask the user directly. When they need a decision, they write the question into their request answer or `REPORT.md` and stop; the orchestrator asks the user.
 
@@ -168,10 +185,11 @@ Run by the UI agent (prompt: `drafter lib prompt init`).
 2. Define the token contract (`library.json` → `tokens`) and one theme per consistent style. When references disagree on token values, make separate themes instead of averaging them. Components are shared across themes.
 3. Define elements, then components from them, then layouts, then templates. Prefer few, general items over many specific ones. Every item gets an example fragment.
 4. **Decide style values directly.** Values the references do not show clearly (exact colors, sizes, spacing, radii, which similar font) are decided by you and not marked as guesses and not asked about. This is deliberate: the user should not spend attention on template setup.
-5. **Check resources that must exist.** For each font a theme names, there must be a file in `library/fonts/` or an installed system font (`lib check` verifies). If a required font or a file the user said to use is missing, do not substitute silently: write it under "Needs from user" in `UI_LOG.md` and report it. The orchestrator asks the user to provide it or approve a substitute.
+5. **Check resources that must exist.** Every font a theme names must be a local file in `library/fonts/` with an `@font-face` rule, so PDFs embed it normally. A system font (installed but not in `library/fonts/`) is written into PDFs as Type 3 outlines and warns on every page. So when a theme uses a font that is not a local file, or a required font or a file the user said to use is missing, do not substitute silently: write it under "Needs from user" in `UI_LOG.md` ("provide font files for X, or accept system fonts as Type 3 outlines") and report it. The orchestrator asks the user. If the user accepts system fonts, the orchestrator sets `checks.type3_fonts` to `"allow-outlines"` and the warning stops. Do not copy font files from the system into the library.
 6. Do not copy photos, illustrations, logos or icons from references into the library. Draw equivalent shapes with CSS/SVG and use neutral placeholders for photos.
 7. The very first build needs no snapshot. Every later change starts with `drafter lib snapshot --reason "…"`.
-8. `drafter lib sheet` (assembles and builds all sheets), then `drafter lib check` until exit 0. Log the result in `UI_LOG.md`.
+8. `drafter lib sheet` (assembles and builds all sheets), then `drafter lib check` until exit 0. Log the result in `UI_LOG.md`, and list every warning `lib check` still prints: exit 0 with warnings is not a clean result. Report open warnings in your reply.
+9. You may look at the rendered sheets you built (`library/sheets/*/attempts/r00-a/out/page.png`) when you judge it useful. `visual_review` and `ui_visual_review` do not apply to your own sheets.
 
 The orchestrator then tells the user where the library can be seen (the gallery's Library space) and moves on. **There is no approval step.** The user may later ask for changes.
 
@@ -179,21 +197,21 @@ The orchestrator then tells the user where the library can be seen (the gallery'
 
 With `checks.library` = `"warn"` (default when the library is enabled), `build` warns when a page:
 
-- has no `data-template`, or uses a `data-template` / `data-component` name not in `library.json`;
-- has content inside a template slot that is not marked with `data-component`;
-- writes literal colors, font families or font sizes in `page.css` or inline styles instead of tokens;
-- uses an inline `style` with anything other than the `layout_vars`;
-- links styles other than `library/library.css` and its own `page.css`.
+- has no `data-template` on `.page`, uses a `data-template` or `data-component` name not in `library.json`, or nests another `data-template` inside `.page`;
+- has content (text or element without `data-component`) inside a `[data-slot]` that is not itself marked with `data-component`;
+- writes literal colors (hex, color functions, or CSS color keywords), font families or font sizes in `page.css`, `<style>` blocks or inline `style` instead of tokens (`var(...)` / `calc(...var(...)...)`);
+- uses an inline `style` with any CSS property other than `layout_vars`;
+- links a stylesheet other than `library/library.css` and its own `page.css`, uses `@import` in `page.css` or `<style>`, or contains unparseable CSS rules (`invalid-css`).
 
-Warnings do not fail the build. They are the trigger for a UI request.
+This list is complete: `build` warns about nothing else under `library`. Warnings do not fail the build. They are the trigger for a UI request.
 
 ## 6. UI requests and verdicts
 
 When a producer's build has library warnings it cannot fix by using existing items:
 
-1. The producer runs `drafter lib request <page> <attempt> --reason "<what the page needs and why>"`. This writes `library/requests/<NNNN>.md` (warnings, reason, the producer's wish) and sets the attempt's meta `status` to `needs-ui`. The producer stops and reports "waiting for UI request #NNNN".
-2. Delivery: if the host lets agents message each other, the producer tells the UI agent the request number directly. Otherwise the orchestrator passes only the request number to the UI agent, without judging it.
-3. The UI agent (prompt: `drafter lib prompt answer <NNNN>`) reads the request, the draft source and the precedents, and answers with **exactly one** action:
+1. The producer runs `drafter lib request <page> <attempt> --reason "<what the page needs and why>" [--reply-to <its address>]`. This writes `library/requests/<NNNN>.md` (warnings, reason, the producer's wish, reply-to) and sets the attempt's meta `status` to `needs-ui`.
+2. Delivery (§3, Messages): the producer messages the UI agent `UI request #N` using the contact in its prompt, then waits with `drafter lib wait N`. Without a registered UI agent, it sends the same line to the orchestrator, which relays only the number. Request numbers may be written `7` or `0007`.
+3. The UI agent (prompt: `drafter lib prompt answer <N>`, which it runs itself) answers the whole queue in order (`drafter lib queue`). For each request it reads the request, the draft source and the precedents, and answers with **exactly one** action:
 
 | Action | Meaning | UI agent does |
 |---|---|---|
@@ -203,7 +221,8 @@ When a producer's build has library warnings it cannot fix by using existing ite
 | `exception` | The user's request genuinely needs a one-off design outside the library. | Allows it; `lib answer` records it in the attempt's `meta.exceptions` with the reason. |
 
    Record it with `drafter lib answer <NNNN> --action <action> --note "…" [--items C03,E05]`. This appends the answer to the request file, adds a `UI_LOG.md` entry, and sets the attempt back to `pending`. Add a precedent line to `LIBRARY.md` when the verdict should guide later requests.
-4. The producer follows the answer, rebuilds, and reports completion to the orchestrator. Individual requests are not reported to the orchestrator.
+   After `lib answer`, it tells the producer (`reply-to`) `UI request #N answered: <action>`.
+4. The producer follows the answer, rebuilds, and reports completion to the orchestrator, naming the request numbers it used. Individual requests are not reported to the orchestrator by anyone.
 5. When a build has no library warnings, the UI agent is not involved at all.
 
 ## 7. Changing the library
@@ -242,3 +261,42 @@ Requests to change library items ("C03: smaller badge, tighter title") go throug
 - When a new theme is added and the user did not say where to use it, the orchestrator asks at the start of the next round: "Use the new theme `red-punk` for all work from now on?" A yes sets `drafter theme default red-punk`; the round records its theme in meta.
 - When the default theme changes, the orchestrator **must ask** about already-selected pages: (1) only the page being worked on, (2) every selected page, or (3) none. For the pages chosen, it creates new variant attempts that only switch `data-theme` (`drafter round new <page> --variant theme-red-punk --from <selected attempt> --theme red-punk`). Existing drafts are never edited.
 - An explicit user instruction always wins over these defaults.
+
+## 10. Checks (exact rules enforced by code)
+
+### `drafter lib check` (`library.py`, `sheets.py`)
+
+Errors (exit 1; `library.css` and `LIBRARY.md` are not regenerated while errors remain):
+
+1. **Catalog schema (`library.json`):** `format_version` must be `1`; `rev` (string), `items` (list of objects), `themes` (object), `tokens` (list), `layout_vars` (list) must exist; `default_theme` must be a key in `themes`.
+2. **Item IDs and names:** Each item must have `kind` in `element | component | layout | template`, a unique `id` matching `E\d{2}`, `C\d{2}`, `L\d{2}` or `T\d{2}`, and a unique `(kind, name)` pair with kebab-case `name` (`[a-z0-9]+(?:-[a-z0-9]+)*`).
+3. **CSS files and class registration:** `elements.css`, `components.css` and `layouts.css` must exist and parse without CSS syntax errors. Every `element`, `component` and `layout` item's `class` must appear in a selector in its corresponding CSS file. Conversely, any class in those files starting with the reserved prefix (`el-` in `elements.css`, `c-` in `components.css`, `layout-` in `layouts.css`) must be registered on an item in `library.json`.
+4. **Example fragments:** Every `element`, `component` and `template` (and any `layout` that sets `example`) must point to an existing file `library/examples/<ID>-<name>.html`.
+   - `element`, `component`, `layout`: the fragment must use the item's `class`.
+   - `component`: the fragment must have `data-component="<name>"`.
+   - `template`: its `layout` must reference a `layout` item in `library.json`; the fragment must use that layout's `class`, include `data-template="<name>"`, and define `data-slot` attributes matching `item.slots` (and matching `layout.areas` when `areas` is set).
+5. **Themes and token contract:** Each theme name must be kebab-case and its `file` must resolve inside `library/themes/` and parse cleanly. The theme's `[data-theme="<name>"]` rule must define every token listed in `library.json` → `tokens` with a non-empty value other than `initial`.
+6. **Theme `@font-face` files:** Every local (non-`http:`, non-`data:`) `url(...)` in a theme's `@font-face` `src` must resolve to an existing file inside `library/fonts/`.
+7. **Theme font availability:** Every non-generic, non-`var(...)`, non-`initial` font family referenced by a `--font-*` token in any theme that is not declared by a local `@font-face` in `library/fonts/` is probed in the headless browser; any font that is neither local nor installed on the system is an **error**.
+8. **Required files:** Every workspace-relative path in `library.json` → `required_files` must exist inside the workspace.
+9. **Library sheets (`check_sheets`):** For each sheet group (`tpl`, `cmp`, `thm`, `elm`), every sheet's base draft `r00-a` must have a passing build with no `sheet_overflow`, its `meta.library_rev` must equal `catalog.rev`, the `data-sheet-item` labels in `index.html` must match `meta.sheet_items`, and the union of `sheet_items` across sheets in that group must match the non-deprecated items (or themes) in `library.json`.
+
+Warnings / info (exit 0):
+
+- **System font not in `library/fonts/`:** A `--font-*` font that is installed on the host OS but not a local `@font-face` file in `library/fonts/` produces a **warning** (advising to provide a font file in `library/fonts/` or run `config set checks.type3_fonts allow-outlines`). When `checks.type3_fonts` is `"allow-outlines"`, this is downgraded to **info**.
+
+### Page build `library` check (`library_checks.py`, `check.js`)
+
+Runs on non-sheet page drafts when `library.enabled` is true and `checks.library` is `"warn"`. Findings are warnings (never fail `build`; matching `meta.exceptions` turn individual findings into `info`):
+
+| Kind | Trigger |
+|---|---|
+| `template` | `.page` has no `data-template`, uses an unregistered template name, or contains a nested `[data-template]` |
+| `component` | Any `[data-component]` uses a name not in `library.json` |
+| `slot-content` | A `[data-slot]` (without `data-component` itself) contains non-empty text or a child element without `data-component` |
+| `stylesheet` | A `<link rel="stylesheet">` points to anything other than `library/library.css` or `page.css`, or `page.css` / `<style>` contains `@import` |
+| `inline-style` | An inline `style="…"` sets any CSS property not listed in `library.json` → `layout_vars` |
+| `literal-color` | A color property (or `--*` custom property) in `page.css`, `<style>` or inline `style` uses a hex color, color function (`rgb`/`rgba`/`hsl`/`hsla`/`hwb`/`lab`/`lch`/`oklab`/`oklch`/`color`), or CSS color keyword (verified with `CSS.supports("color", word)`) outside `var(...)`/`calc(...var(...)...)` |
+| `literal-font` | `font-family`, `font` or `--font-*` in `page.css`, `<style>` or inline `style` uses a non-token value |
+| `literal-font-size` | `font-size` or `--size-*` in `page.css`, `<style>` or inline `style` uses a literal size or `0` outside tokens |
+| `invalid-css` | A CSS block in `page.css` or `<style>` cannot be parsed |

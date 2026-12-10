@@ -21,10 +21,13 @@ def do_select(ws: Workspace, page: str, attempt: str, note: Optional[str]) -> di
         warnings.append("%s/%s last build failed (%s)" % (page, attempt, ", ".join(b.get("errors") or [])))
     with st_mod.edit(ws.root) as st:
         prev = st_mod.select(st, page, attempt, note)
+    from .library import library_outdated
+    outdated = library_outdated(ws, pages=[page])
     w = refresh_quiet(ws)
     if w:
         warnings.append(w)
-    return {"page": page, "attempt": attempt, "note": note or "", "superseded": prev, "warnings": warnings}
+    return {"page": page, "attempt": attempt, "note": note or "", "superseded": prev,
+            "warnings": warnings, "library_outdated": outdated}
 
 
 def do_unselect(ws: Workspace, page: str) -> dict:

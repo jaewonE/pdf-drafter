@@ -26,3 +26,4 @@ Finish:
 1. Fill meta.json "title" (a few words), "summary" (one sentence) and "producer" {"agent", "model", "effort"}. Leave other fields alone.
 2. Write {{attempt_dir}}/REPORT.md: intent; where each user request is reflected; deviations and why; build result.
 3. Run the build once more after editing meta.json.
+4. Report to the orchestrator once, in one line: done (or blocked), build result, and the UI request numbers you used. Do not report UI waits or answers to the orchestrator.

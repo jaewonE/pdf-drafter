@@ -63,9 +63,9 @@ py -3 "%USERPROFILE%/.agents/skills/pdf-drafter/scripts/drafter.py" status   # W
 
 ## Style references and settings
 
-Add a reference image, PDF, local HTML or presentation with `ref add` and prepare it with `ref prep`. Use the resulting page images and extracted facts to build a shared library of themes, elements, components and templates. Open **Library** in the gallery to review the generated sheets.
+Add a reference image, PDF, local HTML or presentation with `ref add` and prepare it with `ref prep` (split grid sheets with `ref crop --grid CxR`). Use the resulting page images and extracted facts to build a shared library of themes, elements, components and templates. Open **Library** in the gallery to review the generated sheets.
 
-Open **⚙ Settings** to change view preferences and, in live mode, save workspace settings. File mode copies a command for workspace changes.
+Open **⚙ Settings** to change view preferences and, in live mode, save workspace settings (including font embedding checks for system fonts). File mode copies a command for workspace changes.
 
 ## Example
 

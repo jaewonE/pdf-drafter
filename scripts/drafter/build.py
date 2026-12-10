@@ -201,14 +201,30 @@ def judge(checks_cfg: dict, exceptions: List[dict], render_res: Optional[dict], 
                     t3.append({"detail": "Type 3 font %s: %s" % (f.get("name"), why)})
             elif not f.get("embedded"):
                 t3.append({"detail": "font not embedded: %s (%s)" % (f.get("name"), f.get("subtype"))})
-        if t3 or not t3_vector:
-            put("type3_fonts", checks_cfg.get("type3_fonts", True), t3 + t3_vector)
+        t3_cfg = checks_cfg.get("type3_fonts", True)
+        if not t3_cfg:
+            put("type3_fonts", False, [])
+        elif t3:
+            items = t3 if t3_cfg == "allow-outlines" else (t3 + t3_vector)
+            put("type3_fonts", True, items)
+            if t3_cfg == "allow-outlines" and t3_vector:
+                res["type3_fonts"]["info"] = t3_vector[:50]
+        elif t3_vector:
+            if t3_cfg == "allow-outlines":
+                res["type3_fonts"] = {
+                    "status": "pass",
+                    "items": [],
+                    "info": t3_vector[:50],
+                    "message": "system font written as Type 3 outlines (allowed by checks.type3_fonts = allow-outlines)",
+                }
+            else:
+                # A system font the browser cannot embed: fine in the PDF, but use a local font file
+                # (library/fonts/) so the page looks the same on every computer and OS. DESIGN §14.3
+                put("type3_fonts", True, t3_vector, level="warn",
+                    message="a system font was written as Type 3 outlines: use a local font file (library/fonts/), "
+                            "or accept system fonts: config set checks.type3_fonts allow-outlines")
         else:
-            # A system font the browser cannot embed: fine in the PDF, but use a local font file
-            # (library/fonts/) so the page looks the same on every computer and OS. DESIGN §14.3
-            put("type3_fonts", checks_cfg.get("type3_fonts", True), t3_vector, level="warn",
-                message="a system font was written as Type 3 outlines: use a local font file (library/fonts/); "
-                        "system fonts may look different on another OS")
+            put("type3_fonts", True, [])
         ext = [{"detail": "%s: %s" % (s["where"], s["url"])} for s in static_urls]
         ext += [{"detail": "runtime request: %s" % b} for b in render_res.get("blocked") or []]
         seen = {s["url"] for s in static_urls}

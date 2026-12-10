@@ -437,11 +437,13 @@ def build_prompt(ws: Workspace, page: str, attempt: str) -> str:
                                  'tokens.css → base.css → page.css by relative path.')
     values["library_block"] = ""
     if ws.library_enabled:
+        from . import roster
         from .library import load_catalog, theme_for
         catalog = load_catalog(ws)
         values.update(library_dir=ws.library_dir, skill_root=SKILL_ROOT,
                       layout_vars=", ".join(catalog["layout_vars"]),
-                      theme=meta.get("theme") or theme_for(ws), targets=", ".join(meta.get("targets", [])))
+                      theme=meta.get("theme") or theme_for(ws), targets=", ".join(meta.get("targets", [])),
+                      ui_contact=roster.ui_contact_instruction(ws))
         prompts = ASSETS / "prompts"
         values["library_block"] = render_template(prompts / "library-block.md", values)
         if ws.is_sheet(page):
@@ -459,10 +461,9 @@ def build_prompt(ws: Workspace, page: str, attempt: str) -> str:
 def prompt_text(ws: Workspace, page: str, attempt: str) -> str:
     d = ws.require_attempt(page, attempt)
     p = d / "PROMPT.md"
-    if p.is_file():
-        return p.read_text(encoding="utf-8")
     text = build_prompt(ws, page, attempt)
-    write_text_atomic(p, text)
+    if not p.is_file():
+        write_text_atomic(p, text)
     return text
 
 

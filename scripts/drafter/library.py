@@ -213,7 +213,7 @@ def _font_names(value):
     return [v.strip().strip("'\"") for v in css.split_top(value, ",") if v.strip()]
 
 
-def check_catalog(ws, catalog, warnings=None):
+def check_catalog(ws, catalog, warnings=None, info=None):
     from .sheets import fragment_facts, check_sheets
     root = ws.library_dir
     errors = []
@@ -310,10 +310,16 @@ def check_catalog(ws, catalog, warnings=None):
     if fonts:
         found = render.installed_fonts(sorted(fonts))
         errors.extend("font is neither installed nor in library/fonts: %s" % f for f in sorted(fonts - set(found)))
-        if warnings is not None:
-            # Installed fonts differ between computers and OSes (DESIGN §14.3).
-            warnings.extend("font %s is not a local file in library/fonts: it may look different on another OS"
-                            % f for f in sorted(fonts & set(found)))
+        allow_outlines = ws.checks.get("type3_fonts", True) == "allow-outlines"
+        for f in sorted(fonts & set(found)):
+            if allow_outlines:
+                if info is not None:
+                    info.append("font %s is not a local file in library/fonts (allowed by checks.type3_fonts = allow-outlines)" % f)
+            elif warnings is not None:
+                # Installed fonts differ between computers and OSes (DESIGN §14.3).
+                warnings.append("font %s is not a local file in library/fonts: it may look different on another OS; "
+                                "provide a font file in library/fonts/, or accept system fonts: "
+                                "config set checks.type3_fonts allow-outlines" % f)
     if catalog.get("default_theme") not in catalog["themes"]:
         errors.append("default theme is not registered")
     for rel in catalog.get("required_files", []):
@@ -324,3 +330,36 @@ def check_catalog(ws, catalog, warnings=None):
             errors.append(str(exc))
     errors.extend(check_sheets(ws, catalog))
     return errors
+
+
+def library_outdated(ws, st=None, pages=None):
+    """Selected pages whose recorded library_rev differs from the current library rev."""
+    if not ws.library_enabled:
+        return []
+    from . import state as st_mod
+    catalog = load_catalog(ws)
+    cur = catalog["rev"]
+    if st is None:
+        st = st_mod.load(ws.root)
+    if pages is None:
+        pages = ws.page_ids()
+    out = []
+    for p in pages:
+        aid = st_mod.selected(st, p)
+        if not aid or not ws.attempt_dir(p, aid).is_dir():
+            continue
+        meta, err = ws.read_meta(p, aid)
+        if err:
+            continue
+        built_rev = meta.get("library_rev")
+        if built_rev != cur:
+            out.append({"page": p, "attempt": aid, "library_rev": built_rev, "current_rev": cur})
+    return out
+
+
+def outdated_lines(items):
+    return [
+        "selected with an older library: %s %s (rev %s, now %s)"
+        % (it["page"], it["attempt"], it.get("library_rev") or "none", it["current_rev"])
+        for it in items
+    ]

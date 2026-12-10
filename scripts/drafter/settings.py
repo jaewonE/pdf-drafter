@@ -12,7 +12,7 @@ CHOICES = {
     "checks.library": ("warn", "off"),
     "lang": ("en", "ko"),
 }
-KEYS = (*CHOICES, "ui_agent", "ui_visual_review", "round_defaults", "library.default_theme")
+KEYS = (*CHOICES, "checks.type3_fonts", "ui_agent", "ui_visual_review", "round_defaults", "library.default_theme")
 
 
 def _validate_key(key):
@@ -22,6 +22,14 @@ def _validate_key(key):
 
 def cli_value(key, raw):
     _validate_key(key)
+    if key == "checks.type3_fonts":
+        if raw == "true":
+            return True
+        if raw == "false":
+            return False
+        if raw == "allow-outlines":
+            return "allow-outlines"
+        raise DrafterError('checks.type3_fonts must be true, false or "allow-outlines"')
     if key in ("ui_visual_review", "round_defaults"):
         try:
             return json.loads(raw)
@@ -38,6 +46,7 @@ def get_settings(ws, catalog=None):
         "gallery_mode": ws.gallery_mode,
         "visual_review": ws.visual_review,
         "checks.library": ws.checks.get("library", "warn"),
+        "checks.type3_fonts": ws.checks.get("type3_fonts", True),
         "lang": ws.lang,
         "ui_agent": ws.config.get("ui_agent", ""),
         "ui_visual_review": ws.config.get("ui_visual_review", False),
@@ -66,6 +75,9 @@ def set_settings(ws, changes):
                 if any(value[k] is None for k in value):
                     raise DrafterError("round_defaults fields cannot be null")
                 validate_round_defaults(value)
+            if key == "checks.type3_fonts":
+                if type(value) is not bool and value != "allow-outlines":
+                    raise DrafterError('checks.type3_fonts must be true, false or "allow-outlines"')
             if key == "ui_visual_review" and type(value) is not bool:
                 raise DrafterError("ui_visual_review must be true or false")
             if key == "ui_agent" and not isinstance(value, str):
@@ -78,6 +90,8 @@ def set_settings(ws, changes):
                 updated_catalog = catalog
             elif key == "checks.library":
                 ws.config.setdefault("checks", {})["library"] = value
+            elif key == "checks.type3_fonts":
+                ws.config.setdefault("checks", {})["type3_fonts"] = value
             else:
                 ws.config[key] = value
         if updated_catalog is not None:

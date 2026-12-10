@@ -297,7 +297,10 @@ def cmd_status(args) -> Result:
         lines = ["library rev: %s" % rev] if rev else ["design library disabled"]
         lines.extend("%s/%s · built with %s" % (a["page"], a["attempt"], a["library_rev"] or "no recorded revision")
                      for a in different)
-        return {"library_rev": rev, "different": different, "open_ui_requests": open_requests}, lines, EXIT_OK
+        outdated = [dict(a, current_rev=rev) for a in different]
+        return {"library_rev": rev, "different": different, "library_outdated": outdated,
+                "open_ui_requests": open_requests}, lines, EXIT_OK
+    from .library import library_outdated, outdated_lines
     if not args.page:
         pages = [page_summary(ws, st, p) for p in ws.page_ids()]
         sheets = [page_summary(ws, st, p) for p in ws.sheet_ids()]
@@ -311,10 +314,12 @@ def cmd_status(args) -> Result:
         unselected = [p["page"] for p in pages if not p["selected"] and not p["excluded"]]
         if unselected:
             lines.append("not selected: %s" % ", ".join(unselected))
+        outdated = library_outdated(ws, st)
+        lines.extend(outdated_lines(outdated))
         if ws.library_enabled:
             lines.append("open UI requests: %d" % open_requests)
         return {"title": ws.title, "pages": pages, "sheets": sheets, "unselected": unselected,
-                "open_ui_requests": open_requests}, lines, EXIT_OK
+                "open_ui_requests": open_requests, "library_outdated": outdated}, lines, EXIT_OK
     page = args.page
     ws.require_page(page)
     sel = st_mod.selected(st, page)
@@ -355,19 +360,23 @@ def cmd_status(args) -> Result:
     fb = st_mod.open_feedback(st, page)
     for f in fb:
         lines.append("  ● %s on %s: %s" % (f["id"], f["attempt"], f["text"]))
+    outdated = library_outdated(ws, st, [page]) if not ws.is_sheet(page) else []
+    lines.extend(outdated_lines(outdated))
     if ws.library_enabled:
         lines.append("open UI requests: %d" % open_requests)
     return {"page": page, "selected": sel, "attempts": attempts, "open_feedback": fb,
-            "open_ui_requests": open_requests,
+            "open_ui_requests": open_requests, "library_outdated": outdated,
             "superseded": st["superseded"].get(page, [])}, lines, EXIT_OK
 
 
 def cmd_select(args) -> Result:
     from .actions import do_select
+    from .library import outdated_lines
     r = do_select(_ws(args), args.page, args.attempt, args.note)
     lines = ["selected %s/%s" % (r["page"], r["attempt"])]
     if r["superseded"]:
         lines.append("  previous selection %s is now superseded" % r["superseded"])
+    lines += outdated_lines(r.get("library_outdated") or [])
     lines += ["  warn: " + w for w in r["warnings"]]
     return r, lines, EXIT_OK
 
@@ -452,6 +461,8 @@ def cmd_deck(args) -> Result:
         lines.append("  previous deck archived: %s" % r["archived"])
     if r["copied_to"]:
         lines.append("  copied to %s" % r["copied_to"])
+    from .library import outdated_lines
+    lines += outdated_lines(r.get("library_outdated") or [])
     lines += ["  warn: " + w for w in r["warnings"]]
     refresh_quiet(ws)
     return r, lines, EXIT_OK

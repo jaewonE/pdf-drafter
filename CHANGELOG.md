@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.2.0 — 2026-12-10
+
+- **Resident UI agent and direct producer communication:**
+  - New `roster` command (`roster`, `roster set <ui|orchestrator> <address> [--contact "<template>"]`, `roster clear [role]`) stores session agent addresses in `.drafter/roster.json`. `round new` and `prompt` inject the UI contact into producer prompts (`prompt` re-renders with the current roster without overwriting existing `PROMPT.md`).
+  - `lib request --reply-to <address>` records the producer's return address; `lib queue` lists unanswered requests oldest-first; `lib wait <N> [--timeout 600] [--interval 2]` waits for an answer and exits 3 on timeout; `lib answer` prints `reply to:` and a ready-to-run `reply:` command from the roster. Request IDs accept both `7` and `0007`.
+  - `lib prompt session` renders standing instructions (`ui-common.md` + `ui-session.md`) with roster contact hints; other `lib prompt` tasks omit `ui-common.md` unless `--with-common` is passed; `--out` rejects paths inside `library/` (exit 2).
+  - `lib prompt round-end` now takes no page argument (legacy page argument ignored with a note), aggregates activity since `lib round-closed` (`.drafter/ui_state.json`), and returns `nothing to do` (`nothing_to_do: true`) when nothing changed.
+  - `lib log --since-last --reader <orchestrator|ui>` tracks independent read cursors per reader.
+- **System fonts (`checks.type3_fonts: "allow-outlines"`):** passes vector Type 3 outlines as info while still failing bitmap Type 3, unmapped and non-embedded fonts; also downgrades the `lib check` system-font warning to info. Configurable via `config set checks.type3_fonts allow-outlines` and the gallery's ⚙ Settings page.
+- **Outdated library reporting:** `status` (overall and per-page), `select` and `deck build` report selected pages built with an older library revision (`library_outdated` in `--json`).
+- **Grid reference cropping:** `ref crop <name> <page> --grid CxR [--inset PX]` splits a prepared reference page evenly into C×R cells in row-major order.
+- **Documentation:** `references/library.md` §10 documents the complete `lib check` and page-build `library` check rules; §5 and `library-block.md` align with the code.
+
 ## 3.1.0 — 2026-12-10
 
 - Producers are named by **model family without a version** (`Anthropic Claude Sonnet (claude)`, `OpenAI GPT Sol (codex)`, `Google Gemini Hydrogen (agy)`). A family means its latest version at run time, effort medium. `agents` lists families and no longer suggests a "default model"; claude's families are Sonnet, Opus and Haiku.

@@ -4,7 +4,7 @@ Run every command as `python3 "<skill>/scripts/drafter.py" <command> …` (Windo
 
 Global options, accepted anywhere: `--json` (machine-readable output) and `--workspace DIR` (use this workspace instead of searching upward from the current folder).
 
-Exit codes: `0` ok, `1` checks failed or the deck is incomplete, `2` usage error or environment problem.
+Exit codes: `0` ok, `1` checks failed or the deck is incomplete, `2` usage error or environment problem, `3` wait timed out (`lib wait`).
 
 ## Setup
 
@@ -28,7 +28,7 @@ Exit codes: `0` ok, `1` checks failed or the deck is incomplete, `2` usage error
 | `drafter round new <page> [--slots N] [--producer a="…" …] [--parent ID] [--ref ID …] [--no-resolve]` | Starts the next round. Without `--slots`, `round_defaults.slots` is used; without either it exits 2 and asks you to get the setup from the user and save it with `defaults` (nothing is created). `--producer` overrides a slot for this round only. Producers are written to the brief's `### Slots` table (`label → model ID, effort`) and to `meta.assigned_producer`. Each is resolved as by `agents resolve` into `meta.resolved_producer`; the output has `resolved` per slot next to `producers`, and one text line per slot. A label that cannot be resolved does not stop the round: `ok: false` with the reason, and a warning line. `--no-resolve` skips the lookup (agy's model list takes a few seconds). Slots are allocated under a lock, so parallel sessions never collide. With `--parent`, the parent's `index.html`, `page.css` and `assets/` are copied into every slot. Writes pending `meta.json` and `PROMPT.md` per slot, and adds `### Slots` plus open feedback (verbatim, then marked applied) to `## Round N` in the brief. |
 | `drafter round new <page> --round N --slots K` | Adds K slots to an existing round N. Feedback is not moved. |
 | `drafter round new <page> --variant <name> --from <attempt>` (no `--slots`) | Creates `<attempt>-<name>` (for example `r07-a-full`) from a copy of `<attempt>`. |
-| `drafter prompt <page> <attempt>` | Prints that slot's `PROMPT.md`. |
+| `drafter prompt <page> <attempt>` | Prints that slot's prompt, rendered with the current roster (does not overwrite an existing `PROMPT.md`). |
 
 ## Build
 
@@ -47,7 +47,7 @@ Checks (see config.md to tune them):
 | `overflow` | An element is outside the page box, or the scroll size is larger than W×H |
 | `single_page` | The page does not have exactly one `.page`, the PDF is not one page, or the PDF size is wrong |
 | `min_font_px` | Visible text is below the minimum (SVG scaling is taken into account) |
-| `type3_fonts` | A font is not embedded, or a Type 3 font has bitmap glyphs (color emoji) or no text mapping (ToUnicode). A Type 3 font with vector outlines and a text mapping is a **warning**: the browser could not embed a system font (on macOS, Apple SD Gothic Neo); it looks right but use a local font file, since system fonts differ between OSes |
+| `type3_fonts` | A font is not embedded, or a Type 3 font has bitmap glyphs (color emoji) or no text mapping (ToUnicode). A Type 3 font with vector outlines and a text mapping is a **warning** when `checks.type3_fonts` is `true` (the browser could not embed a system font, such as Apple SD Gothic Neo on macOS); set `checks.type3_fonts` to `"allow-outlines"` to pass vector outlines as info while still failing bitmap/unmapped/non-embedded fonts |
 | `external_requests` | An `http(s)`/`ws(s)` URL is found in HTML or CSS, a runtime request goes outside (every request is blocked and listed with its type), or a `file:` request leaves the workspace (`outside-workspace`) |
 | `blur_effects` | Blurred `box-shadow`, `filter` or `backdrop-filter` is used (`warn` by default) |
 | `text_layer` | The page shows text but the PDF has no extractable text |
@@ -58,8 +58,8 @@ Approved exceptions in `meta.json` → `exceptions` turn the matching items into
 
 | Command | Notes |
 |---|---|
-| `drafter status [<page>]` | Rounds, attempts with status and check results, selection, open feedback. |
-| `drafter select <page> <attempt> [--note "…"]` | Records the pick. The previous pick becomes `superseded`. |
+| `drafter status [<page>]` | Rounds, attempts with status and check results, selection, open feedback, and any selected pages built with an older library (`library_outdated`). |
+| `drafter select <page> <attempt> [--note "…"]` | Records the pick. The previous pick becomes `superseded`. Notes if the picked attempt was built with an older library (`library_outdated`). |
 | `drafter unselect <page>` | Removes the pick. It does not mark the attempt superseded. |
 | `drafter feedback add <page> <attempt> "<text>"` | Adds a note. The next `round new` on that page moves it into the brief. |
 | `drafter feedback list [--open] [--page P]` · `drafter feedback dismiss <id>` | Lists notes or dismisses one. |
@@ -91,7 +91,7 @@ Other forms: `pdf-drafter: unselect p06`, `pdf-drafter: feedback p06 r07-a "…"
 |---|---|
 | `drafter ref add <file…> [--name N]` | Copies each file to `references/<name>/original.<ext>` (name from the file name when omitted, kebab-case, unique). |
 | `drafter ref prep [<name>]` | Images and HTML → `pages/*.png` + `facts.json`; PDFs → `facts.json` only (page count, sizes, embedded fonts; read in a separate process, 30 s and 100 MB limits), the agent reads the PDF itself; presentations → converted to `converted.pdf` (macOS: PowerPoint, Keynote, LibreOffice; Windows: PowerPoint, LibreOffice), then like a PDF (references.md §1). Other formats: prints that the agent analyzes them directly and exits 0. Presentations without a converter: exits 2 and asks for a PDF export (`.pptx` theme facts are still written). HEIC on Windows: exits 2 and asks for PNG/JPEG. |
-| `drafter ref crop <name> <page> --rect x,y,w,h [--rect …]` | Crops regions of a prepared page image (pixel coordinates of that PNG) into `<page>-1.png`, `<page>-2.png`… |
+| `drafter ref crop <name> <page> --rect x,y,w,h [--rect …]` · `ref crop <name> <page> --grid CxR [--inset PX]` | Crops regions of a prepared page image (pixel coordinates of that PNG) into `<page>-1.png`, `<page>-2.png`… With `--grid CxR`, divides the page evenly into C columns × R rows (top-left, row-major); `--inset` trims PX pixels from each edge of every cell. `--rect` and `--grid` cannot be combined. |
 | `drafter ref list` | References with format, pages, whether `facts.json` and `ANALYSIS.md` exist. |
 | `drafter ref prompt <name>` | Prints the analysis prompt for that reference. |
 
@@ -100,14 +100,18 @@ Other forms: `pdf-drafter: unselect p06`, `pdf-drafter: feedback p06 r07-a "…"
 | Command | Notes |
 |---|---|
 | `drafter lib init [--theme NAME]` | Creates `library/` (empty catalog, token contract with the standard names, one empty theme, `library.css`), sets `library.enabled`. `init` does this for new workspaces. |
-| `drafter lib prompt init` · `answer <N>` · `apply <sheet> <attempt>` · `round-end <page>` | Prints the UI agent prompt for that task. |
-| `drafter lib request <page> <attempt> --reason "…"` | Writes `library/requests/<NNNN>.md` with the attempt's library warnings and the reason; sets meta `status: needs-ui` and appends the number to `ui_requests`. Prints the number. |
-| `drafter lib answer <N> --action use\|generalize\|define\|exception --note "…" [--items IDs]` | Appends the answer to the request file and a `UI_LOG.md` entry; `exception` also adds the attempt's warnings to `meta.exceptions` with the note; sets the attempt back to `pending`. |
+| `drafter lib prompt session\|init\|answer <N>\|apply <sheet> <attempt>\|round-end [--with-common] [--out FILE]` | Prints the UI agent prompt for that task. `session` always includes `ui-common.md` + `ui-session.md` (with roster contact hints). Other tasks omit `ui-common.md` unless `--with-common` is passed (for a resident UI agent). `round-end` takes no page argument (a legacy page arg is ignored with a note) and prints `nothing to do: …` (`nothing_to_do: true` in `--json`) when no requests, Deferred items or rev changes occurred since `lib round-closed`. `--out` writes to a file and exits 2 if the path is inside `library/`. |
+| `drafter lib request <page> <attempt> --reason "…" [--reply-to ADDR]` | Writes `library/requests/<NNNN>.md` with the attempt's library warnings, reason and `Reply-to` header; sets meta `status: needs-ui` and appends the number to `ui_requests`. Prints the number. |
+| `drafter lib queue` | Lists unanswered UI requests in ascending numeric order (`#NNNN  page/attempt  reply-to ADDR  <reason>`), or `queue empty`. |
+| `drafter lib wait <N> [--timeout 600] [--interval 2]` | Waits until UI request `#N` (accepts `7` or `0007`) is answered, then prints the answer and exits 0. Exits 3 on timeout (`UI request #NNNN unanswered after …s`), 2 if the request does not exist. |
+| `drafter lib answer <N> --action use\|generalize\|define\|exception --note "…" [--items IDs]` | Appends the answer to the request file (`7` or `0007`) and a `UI_LOG.md` entry; `exception` also adds the attempt's warnings to `meta.exceptions` with the note; sets the attempt back to `pending`. Prints `reply to:` and a ready-to-run `reply:` command from the roster (falling back to orchestrator if no `reply-to`). |
+| `drafter lib round-closed` | Records the current rev, request number and log offset in `.drafter/ui_state.json` as the last round end. |
 | `drafter lib snapshot --reason "…"` | Copies the library (without `.history/` and `sheets/`) to `.history/<stamp>/` and sets a new `rev`. |
 | `drafter lib sheet [<sheet>]` | Regenerates `library.css` and the catalog part of `LIBRARY.md`, assembles each sheet's base draft `r00-a` from `examples/`, and builds it. |
-| `drafter lib check` | Exit 1 when: an item's class is missing from the CSS or a CSS item class is not in `library.json`; an item lacks its example; a theme misses a token of the contract; a theme font is neither in `library/fonts/` nor installed (the browser renders a probe and reports the font it really used); a template's layout or slots do not exist; a sheet build fails. Warns when a theme font is installed but not a file in `library/fonts/` (it may look different on another OS). |
+| `drafter lib check` | Exit 1 when catalog, CSS, examples, themes, fonts or sheets fail validation (complete rule list in [library.md](library.md) §10). Warns when a theme font is installed on the host but not a local file in `library/fonts/` (downgraded to info when `checks.type3_fonts` is `"allow-outlines"`). |
 | `drafter lib apply <sheet> <attempt>` | Snapshots, merges the attempt's `lib-patch/` (rules for the target items' selectors replaced in their CSS files, example fragments replaced), sets a new rev, rebuilds sheets, runs the check. Lists conflicts instead of guessing. |
-| `drafter lib log [--since-last]` | Prints `UI_LOG.md`, or only the entries after the orchestrator's cursor (`.drafter/cursor-ui-log`), then moves the cursor. |
+| `drafter lib log [--since-last] [--reader orchestrator\|ui]` | Prints `UI_LOG.md`, or only the entries after that reader's cursor (`.drafter/cursor-ui-log` for `orchestrator`, `.drafter/cursor-ui-log-ui` for `ui`), then moves the cursor. |
+| `drafter roster` · `roster set <ui\|orchestrator> <address> [--contact "<template>"]` · `roster clear [role]` | Manages session agent addresses in `.drafter/roster.json`. `--contact` contains `{address}` and `{message}` (e.g. `hc send {address} "{message}"`). Used by `round new`, `prompt`, `lib prompt` and `lib answer`. |
 | `drafter theme add <name> [--from <theme>]` · `theme list` · `theme default <name>` | Adds a theme (a copy of `--from`, or a skeleton with every token), lists themes, sets the default theme. Themes are never edited by `theme add` once created and are never deleted by the tool. |
 
 `round new` options with a library: `--theme NAME` (this round; default `library.default_theme`, recorded in meta and in the brief), `--target ID` (sheet rounds: items the slots may change; repeatable; required for sheets other than base drafts). `round new <page> --variant <name> --from <attempt> --theme NAME` makes a copy that only switches `data-theme`.
@@ -125,7 +129,7 @@ Other forms: `pdf-drafter: unselect p06`, `pdf-drafter: feedback p06 r07-a "…"
 
 | Command | Notes |
 |---|---|
-| `drafter deck build [<name>] [--compress] [--rebuild-engine] [--copy-to DIR] [--allow-unselected]` | Merges the selected attempts in deck order into `decks/<name>/<output>` (bundled pypdf; title and producer in the PDF metadata). A selected attempt that is stale or missing its PDF is rebuilt first, except one built with another engine (WebKit, before 3.0): its PDF is used as is and listed (`other_engine`, warning); `--rebuild-engine` rebuilds those too. `--compress` is lossless (compressed streams, duplicate objects merged); `--quality`/`--dpi` are ignored since 3.0 with a note. The previous file goes to `decks/<name>/archive/`. Exits 1 and lists the pages with no selection, unless `--allow-unselected` is given (the latest attempt is used and reported). `deck.json` records the page→attempt map. |
+| `drafter deck build [<name>] [--compress] [--rebuild-engine] [--copy-to DIR] [--allow-unselected]` | Merges the selected attempts in deck order into `decks/<name>/<output>` (bundled pypdf; title and producer in the PDF metadata). A selected attempt that is stale or missing its PDF is rebuilt first, except one built with another engine (WebKit, before 3.0): its PDF is used as is and listed (`other_engine`, warning); `--rebuild-engine` rebuilds those too. Notes any selected pages built with an older library (`library_outdated`). `--compress` is lossless (compressed streams, duplicate objects merged); `--quality`/`--dpi` are ignored since 3.0 with a note. The previous file goes to `decks/<name>/archive/`. Exits 1 and lists the pages with no selection, unless `--allow-unselected` is given (the latest attempt is used and reported). `deck.json` records the page→attempt map. |
 | `drafter deck list` | Decks with page order and selection coverage. |
 | `drafter export pdf [--deck NAME] --out FILE.pdf` | Runs `deck build NAME` and copies the result to FILE (`.pdf` added if missing). Exits 1 with `missing` pages when a page has no selection. |
 | `drafter export zip [--deck NAME] --out FILE.zip` | Selected drafts of the deck as 2x PNG, `01_<page>-<attempt>.png` in deck order. Pages without a selection are skipped with a warning. |

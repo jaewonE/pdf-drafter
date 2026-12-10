@@ -1,6 +1,6 @@
 ## Task: answer UI request #{{request}}
 
-Request file: {{request_file}}
+Request file: {{request_file}}   Reply-to: {{reply_to}}
 Draft: {{attempt_dir}} (read index.html, page.css, out/build.json; do not edit them)
 Round in progress: {{round_active}}
 
@@ -12,4 +12,4 @@ Choose exactly one action (library.md §6):
 
 Prefer, in this order: use, generalize, define, exception. Follow existing precedents; when your verdict should guide later requests, add a one-line precedent to LIBRARY.md.
 Record it: drafter lib answer {{request}} --action <use|generalize|define|exception> --note "<instruction for the producer>" [--items <IDs>]
-Then tell the producer (if you can reach it) or reply to the orchestrator with the request number and action.
+Then reply to {{reply_to}}: "UI request #{{request}} answered: <action>". Then answer the next request in `drafter lib queue`, if any.

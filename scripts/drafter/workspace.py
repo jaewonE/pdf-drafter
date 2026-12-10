@@ -116,6 +116,9 @@ class Workspace:
         validate_round_defaults(c.get("round_defaults"))
         if self.checks.get("library", "warn") not in ("warn", "off"):
             raise DrafterError('drafter.json: checks.library must be "warn" or "off"')
+        t3 = self.checks.get("type3_fonts", True)
+        if type(t3) is not bool and t3 != "allow-outlines":
+            raise DrafterError('drafter.json: checks.type3_fonts must be true, false or "allow-outlines"')
         if type(c.get("ui_visual_review", False)) is not bool:
             raise DrafterError("drafter.json: ui_visual_review must be a boolean")
         library = c.get("library", {})

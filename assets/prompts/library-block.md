@@ -1,9 +1,10 @@
 
 Design library (required):
-- Read {{skill_root}}/references/library.md (§1, §5, §6) and {{library_dir}}/LIBRARY.md (catalog, principles, precedents).
+- Read {{library_dir}}/LIBRARY.md (catalog, principles, precedents) and the example fragments you use in {{library_dir}}/examples/. You do not need the rest of library.md.
 - Theme: {{theme}}. Root element: <section class="page" data-theme="{{theme}}" data-template="<template name>">.
-- Build the page from ONE template and components in its slots (data-component="<name>"). Start from the fragments in {{library_dir}}/examples/.
-- No literal colors, font families or font sizes: use tokens. Inline style only for layout variables: {{layout_vars}}.
+- Build the page from ONE template and components in its slots (data-component="<name>").
+- The build warns (`library`) when the page: has no data-template, nests a data-template, or uses a template/component name not in library.json; has content in a template slot that is not inside a data-component; writes literal colors, font families or font sizes in page.css, <style> blocks or inline styles; uses inline style for anything but the layout variables {{layout_vars}}; links styles other than library/library.css and page.css, uses @import, or has invalid CSS.
 - Never edit library/. If the build reports library warnings you cannot remove with existing items:
-    {{python}} "{{drafter_py}}" lib request {{page}} {{attempt}} --reason "<what the page needs and why>"
-  then stop and report "waiting for UI request #<n>". When the answer is appended to the request file, follow it exactly and rebuild.
+    {{python}} "{{drafter_py}}" lib request {{page}} {{attempt}} --reason "<what the page needs and why>" --reply-to <your address, if your host gives you one>
+  {{ui_contact}}
+  Then wait: {{python}} "{{drafter_py}}" lib wait <n>   (repeat on timeout, up to 3 times; then report "UI request #<n> unanswered" to the orchestrator and keep waiting). When the answer is in, follow it exactly and rebuild. You are not done while you wait.

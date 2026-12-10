@@ -31,7 +31,12 @@ Command prefix below: `drafter` = `python3 "<skill>/scripts/drafter.py"` (Window
    - Any answer outside the offered options (another model, a version, a theme color, a font, a mode) is saved as the user said it.
    - Style wishes from the setup (theme color, font, light/dark, …) go into the UI agent's `lib prompt init` task as fixed requirements. After the library is built, run `drafter theme list`; if the default theme does not match the wish, set it with `drafter theme default <name>` (or ask the UI agent to add the theme first).
    - Run `drafter config get` and show the saved values in your setup summary: gallery mode, drafts per round, the producer of each slot, UI agent and default theme. Fix any mismatch before the first round.
-8. Build the library (right after setup when references were given; after the briefs exist when not): start the UI agent with `drafter lib prompt init` (first, reference analysts with `drafter ref prompt <name>`, one per reference, in parallel; skip them for one small reference). When it finishes, tell the user the library is in the gallery's **Library** space. **Do not ask the user to approve it**; move on. Relay any "Needs from user" items (for example a font that is not installed) and ask the user to provide them.
+8. Build the library (right after setup when references were given; after the briefs exist when not). Start **one** UI agent and keep it for the whole session (rule 1 of SKILL.md):
+   - Its first message is `drafter lib prompt session` (standing instructions: how it receives tasks) followed by the task `drafter lib prompt init`. Pass the printed text directly; do not save prompts as files in `library/` (if your host needs a file, write it under `.drafter/prompts/`).
+   - If the host gives agents addresses, register it: `drafter roster set ui <address> --contact "<command that messages it, with {address} and {message}>"` (Herdr example: `--contact 'hc send {address} "{message}"'`). Do it before the first round, so slot prompts carry the contact.
+   - Later tasks are one-line messages to the same agent: `UI request #N`, `round end`, `apply cmp01 r02-b`. The agent runs the matching `drafter lib prompt …` itself.
+   - If the agent stops responding or the user asks, start a new one with the same two prompts (without `init`), register its new address, tell every producer that is still working or waiting the new contact line (`drafter prompt <page> <attempt>` prints it), send the new agent `UI request #N` for any open request (`drafter lib queue`), and continue.
+   Before `init`, run the reference analysts (`drafter ref prompt <name>`, one per reference, in parallel; skip them for one small reference: the UI agent analyzes it). When `init` finishes, tell the user the library is in the gallery's **Library** space. **Do not ask the user to approve it**; move on. Relay any "Needs from user" items and ask the user. A theme font that is not a local file in `library/fonts/` is always such an item: ask the user to provide font files, or to accept system fonts (`drafter config set checks.type3_fonts allow-outlines`; the PDF then keeps them as Type 3 outlines without a warning).
 9. Open the gallery:
    - live: start `drafter serve --open` as a background process. If a server for this workspace is already running it is reused (`serve --status` prints its URL; `serve --stop` stops it). Other workspaces may run their own servers at the same time on other ports.
    - file: `drafter gallery --open`.
@@ -61,19 +66,23 @@ Write `pages/<id>/BRIEF.md` following [brief-format.md](brief-format.md). Put co
    - Appends a `## Round N` skeleton to the brief and moves open gallery feedback into it verbatim.
    - Writes `PROMPT.md` and a pending `meta.json` per slot.
 3. Complete the round section: base and what to keep, the slot table (slot | producer | slot-specific instruction), user requests (verbatim, numbered), and anything that must not change.
-4. Hand each slot's `PROMPT.md` to its producer (`drafter prompt <page> <attempt>` prints it). Producers work in parallel; each touches only its own attempt folder.
-5. UI requests: a producer that reports "waiting for UI request #N" is waiting for the UI agent. If the producers cannot reach the UI agent themselves, pass only the number to it (`drafter lib prompt answer N`); do not judge the request yourself. Producers report to you only when their draft is done.
+4. Hand each slot's `PROMPT.md` to its producer (`drafter prompt <page> <attempt>` prints it). Producers work in parallel; each touches only its own attempt folder. Tell each producer its own address for replies if the host has one (the prompt asks for it in `lib request --reply-to`). Do not tell producers to report UI waits to you: the prompt already says whom to tell.
+5. UI requests run between the producer and the UI agent ([library.md](library.md) §6). You are involved only when:
+   - no UI agent address is registered: relay the request number as a one-line message (`UI request #N`); do not judge it and do not write prompt files;
+   - a producer reports "UI request #N unanswered" (`lib wait` timed out): check the UI agent; if it is gone or stuck, replace it (step 8 of §1) and send it `UI request #N`;
+   - the UI agent reports "Needs from user": ask the user, then pass the answer back to the UI agent.
+   Producers that wait for an answer are still working: do not close them.
 6. When producers finish: `drafter status <page>`.
    - Every attempt: `build` ok, `REPORT.md` present, `meta.json` title/summary/producer filled.
    - Check that requested removals are gone and requested copy is present (`grep` in `index.html`).
    - A failed slot stays as `failed`; do not delete it. Re-run or report it.
    - Collect "Questions" from each `REPORT.md` and ask the user in one batch.
-7. Close the round with the UI agent: `drafter lib prompt round-end <page>`. Then `drafter lib log --since-last` and include the library changes in your report.
+7. Close the round once, for all pages of the round: run `drafter lib prompt round-end`. If it prints "nothing to do" (no UI requests, deferred changes or new items since the last close), skip the UI agent. Otherwise send the UI agent `round end`. Then `drafter lib log --since-last` and include the library changes in your report.
 8. Report to the user (the live gallery picks up new builds on reload; run `drafter gallery` if you need to regenerate the file version):
    - the live gallery URL and the `_gallery/index.html` path,
    - a table: attempt, producer, one-line idea, check result (warnings included),
    - that you did not review images (unless `visual_review` is `agent`),
-   - any change you made to `rules/` or `shared/` this round, and the library changes from `UI_LOG.md` (items added or changed, exceptions allowed, selected pages that now differ from the library).
+   - any change you made to `rules/` or `shared/` this round, and the library changes from `UI_LOG.md` (items added or changed, exceptions allowed, library warnings still open). Selected pages built with an older library are listed by `status`, `select` and `deck build`; mention them when present.
 
 ## 4. Revision rounds
 
@@ -86,7 +95,7 @@ Write `pages/<id>/BRIEF.md` following [brief-format.md](brief-format.md). Put co
 The user may ask to change library items, in chat or as gallery feedback on a sheet ("C03: smaller badge").
 1. Ask how many drafts and which agents, suggesting `round_defaults`, unless the user already said.
 2. `drafter round new <sheet> --target C03 [--target …] --slots N`, then hand out the prompts like a page round.
-3. When the user selects a sheet draft, start the UI agent with `drafter lib prompt apply <sheet> <attempt>`. If a page round is running, do it when that round ends.
+3. When the user selects a sheet draft, send the UI agent `apply <sheet> <attempt>` (it runs `drafter lib prompt apply <sheet> <attempt>` itself). If a page round is running, do it when that round ends.
 4. Report the new library rev and which selected pages now differ from the library.
 
 ## 5. Selecting

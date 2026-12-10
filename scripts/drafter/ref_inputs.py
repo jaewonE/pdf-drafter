@@ -238,9 +238,17 @@ def prep_refs(ws, name=None):
     return [r for r in list_refs(ws) if r["name"] in refs], messages
 
 
-def crop_ref(ws, name, page, rects):
+def crop_ref(ws, name, page, rects=None, grid=None, inset=0):
     if not PAGE.fullmatch(page):
         raise DrafterError("reference page must be a prepared page like p01")
+    if rects and grid:
+        raise DrafterError("use either --rect or --grid, not both")
+    if not rects and not grid:
+        raise DrafterError("ref crop requires --rect or --grid")
+    if inset and not grid:
+        raise DrafterError("--inset is only for --grid")
+    if inset < 0:
+        raise DrafterError("--inset must be >= 0")
     with file_lock(ws.runtime_dir / "references.lock", timeout=120):
         dir, _ = _ref(ws, name)
         source = dir / PAGES / (page + ".png")
@@ -248,13 +256,34 @@ def crop_ref(ws, name, page, rects):
             raise DrafterError("no prepared page %s; run ref prep first" % page)
         width, height = image_size(source)
         values = []
-        for rect in rects:
-            if not re.fullmatch(r"\d+,\d+,\d+,\d+", rect):
-                raise DrafterError("--rect needs four integers x,y,w,h")
-            x, y, w, h = map(int, rect.split(","))
-            if w <= 0 or h <= 0 or x + w > width or y + h > height:
-                raise DrafterError("crop %s is outside the %dx%d image" % (rect, width, height))
-            values.append((x, y, w, h))
+        if grid:
+            match = re.fullmatch(r"(\d+)\s*[x×]\s*(\d+)", str(grid).strip(), re.I)
+            if not match:
+                raise DrafterError("--grid must be CxR (e.g. 3x2)")
+            cols, rows = int(match.group(1)), int(match.group(2))
+            if cols < 1 or rows < 1:
+                raise DrafterError("--grid columns and rows must be >= 1")
+            for row in range(rows):
+                y0 = round(row * height / rows)
+                y1 = round((row + 1) * height / rows)
+                for col in range(cols):
+                    x0 = round(col * width / cols)
+                    x1 = round((col + 1) * width / cols)
+                    x = x0 + inset
+                    y = y0 + inset
+                    w = (x1 - x0) - 2 * inset
+                    h = (y1 - y0) - 2 * inset
+                    if w <= 0 or h <= 0:
+                        raise DrafterError("--inset %d is too large for %dx%d grid cell" % (inset, x1 - x0, y1 - y0))
+                    values.append((x, y, w, h))
+        else:
+            for rect in rects:
+                if not re.fullmatch(r"\d+,\d+,\d+,\d+", rect):
+                    raise DrafterError("--rect needs four integers x,y,w,h")
+                x, y, w, h = map(int, rect.split(","))
+                if w <= 0 or h <= 0 or x + w > width or y + h > height:
+                    raise DrafterError("crop %s is outside the %dx%d image" % (rect, width, height))
+                values.append((x, y, w, h))
         with tempfile.TemporaryDirectory(prefix=".crop-", dir=source.parent) as tmp:
             paths = [Path(tmp) / ("%s-%d.png" % (page, i)) for i in range(1, len(values) + 1)]
             render.image_crop(source, values, paths)

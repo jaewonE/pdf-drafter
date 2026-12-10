@@ -1045,7 +1045,8 @@
         return h("option", { value: choice[0], text: choice[1] });
       }));
       el.value = String(current(key, fallback));
-      var get = function () { return typed ? el.value === "true" : el.value; };
+      var get = typeof typed === "function" ? function () { return typed(el.value); }
+        : function () { return typed ? el.value === "true" : el.value; };
       el.addEventListener("change", function () {
         state.settingsDraft = state.settingsDraft || {};
         state.settingsDraft[key] = get();
@@ -1101,6 +1102,9 @@
     if (themes.length) lib.push(select("library.default_theme", "settings.theme",
       themes.map(function (theme) { return [theme, theme]; }), (library() || {}).default_theme));
     lib.push(select("checks.library", "settings.check", [["warn", t("settings.warn")], ["off", t("settings.off")]], "warn"));
+    lib.push(select("checks.type3_fonts", "settings.type3",
+      [["true", t("settings.on")], ["false", t("settings.off")], ["allow-outlines", t("settings.allowOutlines")]],
+      true, function (v) { return v === "true" ? true : v === "false" ? false : v; }));
     lib.push(select("ui_visual_review", "settings.uiReview",
       [["false", t("settings.off")], ["true", t("settings.on")]], false, true));
     var review = [select("visual_review", "settings.reviewBy",

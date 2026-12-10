@@ -190,12 +190,22 @@ def deck_build(ws: Workspace, name: Optional[str], compress: bool, copy_to: Opti
         copy_to.mkdir(parents=True, exist_ok=True)
         copied = copy_to / output.name
         shutil.copy2(str(output), str(copied))
+    outdated = []
+    if ws.library_enabled:
+        from .library import load_catalog
+        cur_rev = load_catalog(ws)["rev"]
+        for p, a in plan:
+            meta, err = ws.read_meta(p, a)
+            if not err and meta.get("library_rev") != cur_rev:
+                outdated.append({"page": p, "attempt": a, "library_rev": meta.get("library_rev"),
+                                 "current_rev": cur_rev})
     manifest = {"deck": name, "built_at": now_iso(), "output": output.name,
                 "pages": [{"page": p, "attempt": a} for p, a in plan],
                 "bytes": output.stat().st_size, "pdf_pages": info.get("pages"),
-                "compressed": comp, "other_engine": other_engine, "warnings": warnings}
+                "compressed": comp, "other_engine": other_engine, "warnings": warnings,
+                "library_outdated": outdated}
     write_json_atomic(ddir / "deck.json", manifest)
     return {"deck": name, "output": str(output), "bytes": output.stat().st_size, "pages": manifest["pages"],
             "pdf_pages": info.get("pages"), "archived": str(archived) if archived else None,
             "compressed": comp, "copied_to": str(copied) if copied else None, "rebuilt": rebuilt,
-            "other_engine": other_engine, "warnings": warnings}
+            "other_engine": other_engine, "warnings": warnings, "library_outdated": outdated}

@@ -33,6 +33,7 @@ def drafter_command() -> str:
 EXIT_OK = 0
 EXIT_CHECK = 1
 EXIT_USAGE = 2
+EXIT_TIMEOUT = 3
 
 
 class DrafterError(Exception):
