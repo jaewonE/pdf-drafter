@@ -64,6 +64,34 @@ class GalleryDataTest(WorkspaceCase):
         self.assertEqual(a["feedback"][0]["text"], "bigger title")
         self.assertEqual(atts["r01-b"]["children"], ["r02-a"])
 
+    def test_checks_and_producer_in_data(self) -> None:
+        self.fill_meta("s01", "r01-a", assigned_producer="Codex high",
+                       resolved_producer={"ok": True, "model_id": "gpt-x", "effort": "high"},
+                       theme="default", library_rev="20261210T000000")
+        out = self.attempt("s01", "r01-a") / "out"
+        out.mkdir(exist_ok=True)
+        small = [{"selector": "p.a%d" % i, "px": 12, "text": "tiny"} for i in range(7)]
+        (out / "build.json").write_text(json.dumps({
+            "ok": False, "errors": ["overflow"], "warnings": ["type3_fonts", "min_font_px"], "checks": {
+                "meta": {"status": "pass", "items": []},
+                "blur_effects": {"status": "off", "items": []},
+                "type3_fonts": {"status": "warn", "items": [{"detail": "Type 3 font x"}], "message": "use a file"},
+                "min_font_px": {"status": "warn", "items": small, "message": "below 16px"},
+                "overflow": {"status": "fail", "items": [{"selector": "div", "kind": "clipped"}]},
+            }}), encoding="utf-8")
+        data = load_data_js(Path(self.cli("gallery")["data"]))
+        a = {a["id"]: a for r in data["pages"][0]["rounds"] for a in r["attempts"]}["r01-a"]
+        self.assertEqual(a["assigned_producer"], "Codex high")
+        self.assertEqual(a["resolved_producer"]["model_id"], "gpt-x")
+        self.assertEqual((a["theme"], a["library_rev"]), ("default", "20261210T000000"))
+        checks = a["build"]["checks"]
+        self.assertEqual([(c["name"], c["status"]) for c in checks],
+                         [("overflow", "fail"), ("min_font_px", "warn"), ("type3_fonts", "warn")])
+        self.assertEqual(checks[0]["items"], ["div · clipped"])
+        self.assertEqual((len(checks[1]["items"]), checks[1]["more"]), (5, 2))
+        self.assertEqual(checks[1]["items"][0], "p.a0 · 12px · 'tiny'")
+        self.assertEqual(checks[2]["message"], "use a file")
+
     def test_excluded_page_hidden(self) -> None:
         self.cli("page", "add", "s02", "Hidden")
         cfg = json.loads(self.read("drafter.json"))

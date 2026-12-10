@@ -97,7 +97,8 @@ def _cell(text: Optional[str]) -> str:
 
 
 def slot_rows(attempts: List[str], producers: Optional[Dict[str, Optional[str]]] = None) -> List[str]:
-    """Table rows; producers maps attempt ID -> assigned producer (DESIGN §12.6)."""
+    """Table rows; producers maps attempt ID -> Producer cell text (assigned producer, DESIGN §12.6,
+    followed by the resolved model, §15)."""
     producers = producers or {}
     return ["| %s | %s | |" % (a, _cell(producers.get(a))) for a in attempts]
 

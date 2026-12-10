@@ -18,7 +18,7 @@
   },
   "visual_review": "user",
   "gallery_mode": "live",
-  "round_defaults": {"slots": 3, "producers": {"a": "Claude Sonnet medium", "b": "Codex high", "c": "Gemini via agy"}},
+  "round_defaults": {"slots": 3, "producers": {"a": "Anthropic Claude Sonnet (claude), effort medium", "b": "OpenAI GPT Sol (codex), effort high", "c": "Google Gemini 4 Hydrogen (agy), effort medium"}},
   "ui_agent": "Anthropic Claude Opus (claude), effort medium",
   "ui_visual_review": false,
   "library": {"enabled": true},
@@ -37,8 +37,8 @@
 | `checks` | `true`/`false` per check; `min_font_px` is a number; `blur_effects` is `"error"`, `"warn"` or `"off"`. `gradient_alpha` (before 3.0) is ignored and removed by `migrate`. |
 | `visual_review` | `"user"` (default: agents must not open rendered images) or `"agent"`. |
 | `gallery_mode` | `"live"` (default when absent) or `"file"`. Set from the user's answer to the first setup question; decides how the agent opens the gallery. |
-| `round_defaults` | Optional. Drafts per round (`slots`, 1–26) and the producer of each slot letter (free text). Absent until the user answers the round-setup question; change it with `drafter defaults`. |
-| `ui_agent` | Optional. Free text: the agent the user chose for the UI agent role (setup question 4). |
+| `round_defaults` | Optional. Drafts per round (`slots`, 1–26) and the producer of each slot letter (free text, normally a `drafter agents` label: provider + model family + CLI + effort). A family without a version means its latest version at run time (`drafter agents resolve`); a version is kept only when the user named one (`c` above). Absent until the user answers the round-setup question; change it with `drafter defaults`. |
+| `ui_agent` | Optional. Free text: the agent the user chose for the UI agent role (setup question 4), same label form and version rule as `round_defaults`. |
 | `ui_visual_review` | `false` (default) or `true`: at the end of a round the UI agent may compare the round's rendered drafts with the library sheets and log visual inconsistencies. |
 | `library.enabled` | `true` when the workspace uses a design library (default for new workspaces). Themes, the default theme and the catalog live in `library/library.json`, not here. Workspaces created before the library keep working without it. |
 | `checks.library` | `"warn"` (default with a library) or `"off"`. Library warnings never fail a build. |
@@ -66,6 +66,9 @@ Change it only through `select`, `unselect`, `feedback`, `inplace`, `history` or
   "page": "s02", "id": "r02-b", "round": 2, "slot": "b", "variant": null,
   "parent": "r01-b", "refs": ["r01-c"],
   "producer": {"agent": "", "model": "", "effort": ""}, "assigned_producer": "Codex high",
+  "resolved_producer": {"label": "Codex high", "ok": true, "cli": "codex", "provider": "OpenAI", "family": "GPT Sol",
+    "version": "6.2", "model_id": "gpt-6.2-sol", "model_name": "GPT-6.2-Sol", "effort": "high",
+    "effort_in_model": false, "pinned": false, "note": "no model family named; using GPT Sol"},
   "title": "", "summary": "",
   "created": "2026-12-08T13:00:00+09:00", "status": "pending",
   "exceptions": []
@@ -73,6 +76,7 @@ Change it only through `select`, `unselect`, `feedback`, `inplace`, `history` or
 ```
 
 - `round new` creates it with `status: pending`. Producers fill `title`, `summary` and `producer`. `build` sets `status` to `done` or `failed`.
+- `resolved_producer` (written by `round new`): what `assigned_producer` meant when the round started, as printed by `agents resolve`. `ok: false` with the reason in `note` when it could not be resolved; `null` without an assigned producer or with `--no-resolve`. `producer` is what actually made the draft.
 - Library fields (with a library): `theme` (the theme the attempt uses), `library_rev` (the library rev it was last built with), `ui_requests` (request numbers), `targets` (sheet attempts only: the item IDs it may change), `sheet_items` (the IDs included on that sheet). `status` may also be `needs-ui` while a UI request is open.
 - `exceptions` (orchestrator after the user approves, or `lib answer --action exception`): `[{"check": "min_font_px", "selector": ".tag", "value": 15, "reason": "approved by user on 2026-12-03"}]`. With `selector`, only matching items become warnings; without it, the whole check becomes a warning.
 - For `check: "library"`, a matching exception makes a finding informational. Match fields are `kind`, `selector` and `detail` when present.

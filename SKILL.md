@@ -29,12 +29,14 @@ Always call through the Python launcher (`python3`, or `py -3` on Windows; never
 5. **Delegation follows the host.** How to launch subagents and which models to use is decided by the user or the host instructions (AGENTS.md, CLAUDE.md, …), not by this skill.
 6. **Four setup questions, in this order, right after `init`** (skip any the user already answered; save each answer; tell the user that **unless they ask otherwise, these settings apply to all later work**):
    1. **Gallery mode.** Recommend *live* (a local server; Select, Feedback and Export save directly from the page). *File* mode opens `_gallery/index.html` directly and is **read-only**: those buttons only copy a sentence to paste to the agent. Save with `drafter.json` → `"gallery_mode": "live" | "file"`.
-   2. **Round setup.** First run `agents` to see which CLIs (Claude Code, Codex, Antigravity) are really installed, which models they list and whether they are logged in; only offer what is usable, mixing providers when possible. Write each option with provider, model and CLI, e.g. `a: Anthropic Claude Sonnet (claude)`, `b: OpenAI GPT sol (codex)`, `c: Google Gemini flash (agy)`, and state that **the default reasoning effort is medium for all**. Ask how many drafts per round and which producer per slot. Save with `defaults --slots N --producer a="…" …`.
+   2. **Round setup.** First run `agents` to see which CLIs (Claude Code, Codex, Antigravity) are really installed, which model families they offer and whether they are logged in; only offer what is usable, mixing providers when possible. Name every option as **provider + model family + CLI, without a version number**, copying the labels `agents` prints, e.g. `a: Anthropic Claude Sonnet (claude)`, `b: OpenAI GPT Sol (codex)`, `c: Google Gemini Hydrogen (agy)`. Never offer a bare provider ("Claude", "Codex") or a version the user did not ask for. State that **a family means its latest version at run time, and the reasoning effort is medium** unless the user names another version or effort. Ask how many drafts per round and which producer per slot. Save with `defaults --slots N --producer a="…" …` using the labels, and keep a version or effort only when the user named it.
    3. **Style references.** Ask whether there is a template or references to follow (images, PDFs, HTML, PowerPoint/Keynote, or anything else). Yes → `ref add`, `ref prep`, analysis, then the UI agent builds the library ([references/references.md](references/references.md)). No → the UI agent builds a minimal library from the briefs before round 1. Formats other than those four are analyzed by the agents directly; the skill adds no tools for them.
    4. **UI agent.** Which agent keeps the library consistent (options from `agents`, same wording, effort medium). Save with `config set ui_agent "…"`.
    After the library is built, tell the user where to see it (gallery → Library). **No approval step.**
-   If a round is requested while `round_defaults` is still missing, ask question 2 then. A different instruction later changes only that round, unless the user says to keep it (then update `defaults` or `gallery_mode`).
+   **Save what the user said, not what was suggested.** If an answer names something other than the offered options (a model, a theme color, a font, a mode), save the user's choice. Style wishes given during setup (a theme color, a font, "dark", …) are passed to the UI agent as fixed requirements of `lib prompt init`; after the library is built, check `theme list` and set `theme default` to match them. End the setup by running `config get` and showing the saved values (gallery mode, drafts per round, each slot's producer, UI agent, default theme) so the user can catch a mismatch.
+   If a round is requested while `round_defaults` is still missing, ask question 2 then. **A setting the user states later (drafts per round, a slot's producer, the default theme, the gallery mode) becomes the new saved value** (`defaults`, `theme default`, `config set`), and you say so in one line, unless the user marks it as one-off ("this time only", "이번만"); one-off producers go to `round new --producer`.
 7. **Selection lives in `state.json`.** Use `select`, `feedback`, `unselect`; never hand-edit `state.json`.
+8. **Models.** A producer or UI agent named by family ("Claude Sonnet", "GPT Sol", "Gemini Hydrogen") runs on that family's latest version with effort medium. Before launching one, run `agents resolve "<label>"`: it prints the CLI, the exact model ID to pass and the effort (`round new` also records this per slot). Use a specific version only when the user named it. Pass the resolved model and effort to whatever launches the agent (host instructions decide how, rule 5).
 
 ## Commands at a glance
 
@@ -43,8 +45,9 @@ Always call through the Python launcher (`python3`, or `py -3` on Windows; never
 | Check requirements | `doctor` |
 | New workspace here | `init --size 16:9 --title "…" [--lang en\|ko]` |
 | Add / list pages | `page add s02 "Problem"` · `page list` |
-| Available agents (CLI, models, login) | `agents` |
+| Available agents (CLI, model families, login) | `agents` |
 | Round setup (count, producers) | `defaults` · `defaults --slots 3 --producer a="…" --producer b="…"` |
+| Model to launch for a label | `agents resolve "Anthropic Claude Sonnet (claude)"` |
 | Start a round | `round new s02 [--slots 3] [--producer b="…"] [--parent r01-b] [--ref r01-c]` |
 | Variant of one draft | `round new s02 --variant full --from r02-a` |
 | Slot instructions | `prompt s02 r02-b` |

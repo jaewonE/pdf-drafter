@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.1.0 — 2026-12-10
+
+- Producers are named by **model family without a version** (`Anthropic Claude Sonnet (claude)`, `OpenAI GPT Sol (codex)`, `Google Gemini Hydrogen (agy)`). A family means its latest version at run time, effort medium. `agents` lists families and no longer suggests a "default model"; claude's families are Sonnet, Opus and Haiku.
+- New `agents resolve "<label>"`: the CLI, exact model ID and effort for a label or a loose phrase; exit 2 instead of substituting another model.
+- `round new` resolves each slot's producer and records it in `meta.resolved_producer`, in the brief's slot table and in its output (`--no-resolve` to skip).
+- Settings the user states are saved as the new defaults unless marked one-off, and setup ends by showing the saved values (agent instructions).
+- Gallery: the draft viewer has an **About this draft** area under the feedback box (description, producer, theme, parent, library revision) and explains every check warning and error in plain words. Warning and error badges show the check's name and message on hover.
+- Gallery: scrolling down in the lower part of the viewer shrinks the page preview, down to half its size, to give that area more room; scrolling back up, or opening a draft again, restores it.
+
 ## 3.0.0 — 2026-12-09
 
 - **Windows 10/11 support (experimental until verified on real machines)** next to macOS 11+.

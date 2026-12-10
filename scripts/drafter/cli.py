@@ -51,8 +51,22 @@ def cmd_doctor(args) -> Result:
     return r, lines, EXIT_OK if r["ok"] else EXIT_USAGE
 
 
+def cmd_agents_resolve(args) -> Result:
+    from .agents import resolve_label, resolve_line
+    r = resolve_label(args.label)
+    if not r["ok"]:
+        data = {k: v for k, v in r.items() if k != "ok"}
+        raise DrafterError("cannot resolve \"%s\": %s" % (args.label, r["note"]), data=data)
+    lines = [resolve_line(r)]
+    if r["note"]:
+        lines.append("  note: %s" % r["note"])
+    return r, lines, EXIT_OK
+
+
 def cmd_agents(args) -> Result:
-    from .agents import detect_agents
+    if getattr(args, "agents_cmd", None) == "resolve":
+        return cmd_agents_resolve(args)
+    from .agents import detect_agents, display_name
     if not 1 <= args.slots <= 26:
         raise DrafterError("--slots must be 1..26")
     r = detect_agents(args.slots)
@@ -63,17 +77,18 @@ def cmd_agents(args) -> Result:
             continue
         if a["models"] is not None:
             models = "%d models (%s)" % (len(a["models"]), a["models_source"])
+        elif a["families"]:
+            models = "models: %s" % a["models_source"]
         else:
             models = "models unknown"
         lines.append("%-7s %s %s · version %s · auth %s · %s" % (
             a["cli"], a["provider"], a["product"], a["version"] or "unknown", a["auth"], models))
-        if a["models"]:
-            names = [m["name"] for m in a["models"]]
-            lines.append("        " + ", ".join(names[:8]) + (" …" if len(names) > 8 else ""))
+        if a["families"]:
+            lines.append("        families: " + ", ".join(display_name(a["cli"], f["family"]) for f in a["families"]))
         for n in a["notes"]:
             lines.append("        note: %s" % n)
     if r["suggestion"]:
-        lines.append("suggestion (default effort is medium for every slot):")
+        lines.append("suggestion (a family means its latest version; default effort is medium for every slot):")
         for s in r["suggestion"]:
             lines.append("  %s: %s%s" % (s["slot"], s["label"], "" if s["auth"] == "ok" else "  [auth unknown]"))
     else:
@@ -113,6 +128,20 @@ def cmd_page(args) -> Result:
     return {"pages": pages}, lines, EXIT_OK
 
 
+def _resolved_lines(resolved: dict, assigned: dict) -> List[str]:
+    from .agents import resolve_line
+    lines = []
+    for aid, r in resolved.items():
+        if not r:
+            continue
+        if r["ok"]:
+            lines.append("  %s: %s%s" % (aid, resolve_line(r), ("  — " + r["note"]) if r["note"] else ""))
+        else:
+            lines.append("  warning: %s: cannot resolve \"%s\": %s (ask the user; do not pick another model)"
+                         % (aid, assigned[aid], r["note"]))
+    return lines
+
+
 def cmd_round(args) -> Result:
     from .rounds import parse_producers, round_new, round_variant
     ws = _ws(args)
@@ -122,18 +151,22 @@ def cmd_round(args) -> Result:
             raise DrafterError("--variant and --from go together")
         if args.parent or args.ref or args.round is not None or args.slots is not None:
             raise DrafterError("--variant cannot be combined with --parent, --ref, --round or --slots")
-        r = round_variant(ws, args.page, args.variant, args.source, producers, args.theme, args.target)
+        r = round_variant(ws, args.page, args.variant, args.source, producers, args.theme, args.target,
+                          not args.no_resolve)
         lines = ["created variant %s/%s from %s" % (r["page"], r["attempt"], r["from"]),
                  "  %s" % r["dir"], "  prompt: %s/PROMPT.md" % r["dir"]]
         if r["assigned_producer"]:
             lines.append("  producer: %s" % r["assigned_producer"])
+            lines += _resolved_lines({r["attempt"]: r["resolved"]}, {r["attempt"]: r["assigned_producer"]})
         return r, lines, EXIT_OK
-    r = round_new(ws, args.page, args.slots, args.parent, args.ref or [], args.round, producers, args.theme, args.target)
+    r = round_new(ws, args.page, args.slots, args.parent, args.ref or [], args.round, producers, args.theme,
+                  args.target, not args.no_resolve)
     lines = ["round %d for %s: %s%s" % (r["round"], r["page"], ", ".join(r["attempts"]),
                                         "  (slot count from defaults)" if r["slots_from_defaults"] else "")]
     if any(r["producers"].values()):
         lines.append("  producers: " + "; ".join("%s = %s" % (a, p or "(unassigned)")
                                                  for a, p in r["producers"].items()))
+        lines += _resolved_lines(r["resolved"], r["producers"])
     lines.append("  base: %s%s" % (r["parent"] or "none (blank skeleton)",
                                     ("; refs: " + ", ".join(r["refs"])) if r["refs"] else ""))
     lines.append("  BRIEF.md: Round %d section %s" % (r["round"], r["brief"]))
@@ -543,6 +576,9 @@ def make_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("agents", help="detect local agent CLIs (claude, codex, agy) and suggest slot producers")
     s.add_argument("--slots", type=int, default=3, help="number of slots to suggest (default 3)")
     s.set_defaults(fn=cmd_agents, needs_ws=False)
+    ag = s.add_subparsers(dest="agents_cmd", metavar="resolve", parser_class=_Parser)
+    a = ag.add_parser("resolve", help="which CLI, model ID and effort a producer label means")
+    a.add_argument("label", help="e.g. \"Anthropic Claude Sonnet (claude)\", \"hydrogen\", \"Codex high\"")
 
     s = sub.add_parser("init", help="create a workspace in the current folder")
     s.add_argument("--size", default="16:9", help="16:9 | a4 | a4-landscape | letter | WxH (CSS px)")
@@ -566,6 +602,8 @@ def make_parser() -> argparse.ArgumentParser:
     a.add_argument("--slots", type=int, help="number of slots (default: round_defaults.slots, see `defaults`)")
     a.add_argument("--producer", action="append", metavar="SLOT=TEXT",
                    help="assigned producer for this round only, e.g. a=\"Claude Sonnet medium\" (repeatable)")
+    a.add_argument("--no-resolve", action="store_true",
+                   help="do not look up the model ID behind each producer label")
     a.add_argument("--parent")
     a.add_argument("--ref", nargs="+", action="extend")
     a.add_argument("--round", type=int, help="add slots to this round number instead of starting the next one")

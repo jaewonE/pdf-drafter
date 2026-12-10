@@ -168,6 +168,23 @@
     return s === k ? String(v) : s;
   }
   function statusText(s) { return tVal("status.", s, "?"); }
+  // build checks that did not pass; data from an older tool only lists their names
+  function buildChecks(a) {
+    var b = a.build || {};
+    if (b.checks) return b.checks;
+    return (b.errors || []).map(function (n) { return { name: n, status: "fail" }; })
+      .concat((b.warnings || []).map(function (n) { return { name: n, status: "warn" }; }));
+  }
+  function checkName(n) { var k = "check." + n + ".name", s = t(k); return s === k ? n : s; }
+  function checkTitle(a, status, names) {
+    var byName = {};
+    buildChecks(a).forEach(function (c) { if (c.status === status) byName[c.name] = c; });
+    return names.map(function (n) {
+      var c = byName[n] || {};
+      var msg = c.message || (c.items || [])[0];
+      return checkName(n) + (msg ? ": " + msg : "");
+    }).join("\n");
+  }
 
   /* ---------- live / static actions ---------- */
   function readToken() {
@@ -800,8 +817,8 @@
       a.status === "needs-ui" ? h("span", { class: "badge ui", text: t("status.needs-ui") }) : null,
       revisionDiffers(p, a) ? revisionBadge() : null,
       fb ? h("span", { class: "badge fb", text: t("badge.feedback", { n: fb }), title: t("badge.feedback.title", { n: fb }) }) : null,
-      errs.length ? h("span", { class: "badge err", text: t("badge.err", { n: errs.length }), title: t("badge.err.title", { list: errs.join(", ") }) }) : null,
-      warns.length ? h("span", { class: "badge warn", text: t("badge.warn", { n: warns.length }), title: t("badge.warn.title", { list: warns.join(", ") }) }) : null
+      errs.length ? h("span", { class: "badge err", text: t("badge.err", { n: errs.length }), title: t("badge.err.title", { list: checkTitle(a, "fail", errs) }) }) : null,
+      warns.length ? h("span", { class: "badge warn", text: t("badge.warn", { n: warns.length }), title: t("badge.warn.title", { list: checkTitle(a, "warn", warns) }) }) : null
     ];
   }
 
@@ -850,7 +867,7 @@
           h("span", { class: "status " + (failed(a) ? "failed" : a.status || ""), text: statusText(failed(a) ? "failed" : a.status) })])),
         h("div", { class: "card-title", text: a.title || t("card.untitled") }),
         a.summary ? h("div", { class: "card-summary", text: a.summary }) : null,
-        (b.errors || []).length ? h("div", { class: "card-summary errtext", text: b.errors.join(" · ") }) : null,
+        (b.errors || []).length ? h("div", { class: "card-summary errtext", text: b.errors.map(checkName).join(" · ") }) : null,
         h("div", { class: "card-foot" }, foot),
         acts
       ])
@@ -1148,6 +1165,8 @@
     $("#modal").hidden = true;
     $("#m-body").replaceChildren();
     $("#m-foot").replaceChildren();
+    $("#m-foot").removeAttribute("data-draft");
+    resetFoot();
     document.body.style.overflow = "";
     state.modalId = null;
     state.modalPage = null;
@@ -1224,6 +1243,7 @@
     themeSelect.value = state.previewTheme;
     renderBody(a, view);
     renderFoot(p, a);
+    fitHtml(); // the foot's height depends on the draft and sets the room left for the page
   }
 
   function renderBody(a, view) {
@@ -1248,8 +1268,8 @@
       var info = [];
       if (a.build) {
         info.push(h("div", { class: "build-line " + (b.ok === false ? "bad" : "ok"), text: b.ok === false ? t("viewer.buildFail") : t("viewer.buildOk") }));
-        if ((b.errors || []).length) info.push(h("div", { class: "build-list bad", text: t("viewer.errors") + ": " + b.errors.join(", ") }));
-        if ((b.warnings || []).length) info.push(h("div", { class: "build-list warn", text: t("viewer.warnings") + ": " + b.warnings.join(", ") }));
+        if ((b.errors || []).length) info.push(h("div", { class: "build-list bad", text: t("viewer.errors") + ": " + b.errors.map(checkName).join(", ") }));
+        if ((b.warnings || []).length) info.push(h("div", { class: "build-list warn", text: t("viewer.warnings") + ": " + b.warnings.map(checkName).join(", ") }));
       }
       if (files(a).report) info.push(h("a", { class: "report-link", href: files(a).report, target: "_blank", rel: "noopener", text: t("viewer.reportLink") }));
       if (info.length) box.appendChild(h("div", { class: "build-box" }, info));
@@ -1258,9 +1278,114 @@
     }
   }
 
+  /* ---------- the foot grows as it is scrolled: scrolling down takes height from the page above until
+     the page is at half size; scrolling up from the top of the foot gives it back ---------- */
+  var grow = { by: 0, base: 0, max: 0 };
+
+  function resetFoot() {
+    var foot = $("#m-foot");
+    grow.by = 0;
+    foot.style.height = foot.style.maxHeight = "";
+  }
+
+  // dy > 0 is a scroll down. Returns true when the scroll went into resizing, not into the content.
+  function resizeFoot(dy) {
+    var foot = $("#m-foot"), body = $("#m-body");
+    if (dy > 0) {
+      if (!grow.by) {
+        var sz = size(), room = body.clientHeight;
+        grow.base = foot.offsetHeight;
+        grow.max = room - Math.min(room, body.clientWidth * sz.h / sz.w) / 2;
+      }
+      var d = Math.min(dy, grow.max - grow.by);
+      if (d <= 0) return false;
+      grow.by += d;
+    } else {
+      if (!dy || !grow.by || foot.scrollTop > 0) return false;
+      grow.by = Math.max(0, grow.by + dy);
+    }
+    if (grow.by) foot.style.height = foot.style.maxHeight = (grow.base + grow.by) + "px";
+    else resetFoot();
+    fitHtml();
+    return true;
+  }
+
+  function bindFootResize() {
+    var foot = $("#m-foot"), lastY = null;
+    foot.addEventListener("wheel", function (e) {
+      if (e.ctrlKey) return; // pinch zoom
+      if (resizeFoot(e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY)) e.preventDefault();
+    }, { passive: false });
+    foot.addEventListener("touchstart", function (e) { lastY = e.touches[0].clientY; }, { passive: true });
+    foot.addEventListener("touchmove", function (e) {
+      var y = e.touches[0].clientY;
+      if (lastY != null && resizeFoot(lastY - y)) e.preventDefault();
+      lastY = y;
+    }, { passive: false });
+  }
+
+  /* ---------- "About this draft": what it is, who made it, and what its checks found ---------- */
+  function aboutBox(p, a) {
+    var rows = [];
+    function row(label, value) {
+      if (!value) return;
+      rows.push(h("dt", { text: t(label) }), h("dd", { text: value }));
+    }
+    row("about.page", p.id + (p.title ? " — " + p.title : ""));
+    row("about.draft", a.id + " — " + (a.title || t("card.untitled")));
+    row("about.summary", a.summary);
+    var res = a.resolved_producer;
+    row("about.assigned", a.assigned_producer);
+    if (res) row("about.resolved", res.ok ? res.model_id + " · " + t("about.effort", { effort: res.effort })
+      : t("about.unresolved", { reason: res.note }));
+    row("about.producer", producerLine(a));
+    row("about.theme", a.theme);
+    row("about.parent", a.parent);
+    row("about.library", a.library_rev);
+    return h("div", { class: "foot-about" }, [
+      h("div", { class: "foot-h", text: t("about.title") }),
+      h("dl", { class: "about-list" }, rows),
+      h("div", { class: "foot-h", text: t("about.checks") })
+    ].concat(checkResults(a)));
+  }
+
+  var CHECK_ICON = { fail: "✕", warn: "⚠", info: "ℹ" };
+  function checkResults(a) {
+    if (!a.build) return [h("div", { class: "check-none", text: t("about.notBuilt") })];
+    var list = buildChecks(a);
+    var order = { fail: 0, warn: 1, info: 2 };
+    list = list.slice().sort(function (x, y) { return order[x.status] - order[y.status]; });
+    var out = [];
+    if (!list.some(function (c) { return c.status !== "info"; }))
+      out.push(h("div", { class: "check-ok", text: "✓ " + t("about.allPassed") }));
+    if (list.length) out.push(h("ul", { class: "check-list" }, list.map(checkRow)));
+    return out;
+  }
+
+  function checkRow(c) {
+    var key = "check." + c.name + ".desc", desc = t(key);
+    var items = c.items || [];
+    return h("li", { class: "check " + c.status }, [
+      h("div", { class: "check-head" }, [
+        h("span", { class: "check-icon", "aria-hidden": "true", text: CHECK_ICON[c.status] || "⚠" }),
+        h("span", { class: "check-name", text: checkName(c.name) }),
+        h("span", { class: "check-status", text: tVal("check.status.", c.status, "") })
+      ]),
+      desc === key ? null : h("div", { class: "check-desc", text: desc }),
+      c.message ? h("div", { class: "check-msg", text: c.message }) : null,
+      items.length ? h("details", { class: "check-items" }, [
+        h("summary", { text: t("about.details", { n: items.length + (c.more || 0) }) }),
+        h("ul", null, items.map(function (i) { return h("li", { text: i }); })),
+        c.more ? h("div", { class: "check-more", text: t("about.more", { n: c.more }) }) : null
+      ]) : null
+    ]);
+  }
+
   function renderFoot(p, a) {
     var foot = $("#m-foot");
+    var key = p.id + "/" + a.id, moved = foot.getAttribute("data-draft") !== key;
     foot.replaceChildren();
+    foot.setAttribute("data-draft", key);
     // feedback
     var list = h("ul", { class: "fb-list" });
     var fbs = a.feedback || [];
@@ -1307,7 +1432,9 @@
       ]);
     }
     foot.appendChild(fbBox);
+    foot.appendChild(aboutBox(p, a));
     foot.appendChild(selBox);
+    if (moved) { resetFoot(); foot.scrollTop = 0; }
   }
 
   function fitHtml() {
@@ -1490,7 +1617,8 @@
       window.addEventListener("focus", checkServer);
       document.addEventListener("visibilitychange", function () { if (!document.hidden) checkServer(); });
     }
-    window.addEventListener("resize", function () { fitHtml(); syncTopHeight(); });
+    bindFootResize();
+    window.addEventListener("resize", function () { resetFoot(); fitHtml(); syncTopHeight(); });
     syncTopHeight();
 
     applyHash();

@@ -10,12 +10,13 @@ from typing import Dict, List, Optional
 from . import TOOL_VERSION
 from . import state as st_mod
 from .brief import round_first_request
-from .build import HD_PNG, read_build
+from .build import CHECK_ORDER, HD_PNG, read_build
 from .ids import page_group, parse_attempt
 from .util import ASSETS, DRAFTER_PY, now_iso, rel_posix, write_text_atomic
 from .workspace import META_STATUSES, Workspace
 
 REPORT_MAX = 200_000
+CHECK_ITEMS_MAX = 5
 GALLERY_ASSETS = ASSETS / "gallery"
 SKIP_ASSET_DIRS = {"dev"}
 
@@ -26,6 +27,39 @@ def _rel(ws: Workspace, p: Path) -> str:
 
 def _file(ws: Workspace, p: Path) -> Optional[str]:
     return _rel(ws, p) if p.is_file() else None
+
+
+def _item_text(item) -> str:
+    """One finding of a check as a line, in the same field order as the build report."""
+    if not isinstance(item, dict):
+        return str(item)
+    if "px" in item:
+        parts = [item.get("selector"), "%spx" % item["px"], repr(item.get("text", ""))]
+    else:
+        parts = [item.get(k) for k in ("selector", "kind", "detail", "text")]
+    parts = [str(x) for x in parts if x not in (None, "")]
+    return " · ".join(parts) or json.dumps(item, ensure_ascii=False)
+
+
+def failed_checks(build: dict) -> List[dict]:
+    """The checks of build.json that did not pass (fail, warn, or accepted as info)."""
+    checks = build.get("checks") if isinstance(build.get("checks"), dict) else {}
+    names = [n for n in CHECK_ORDER if n in checks] + [n for n in checks if n not in CHECK_ORDER]
+    out = []
+    for name in names:
+        c = checks[name]
+        if not isinstance(c, dict) or c.get("status") in (None, "pass", "off"):
+            continue
+        items = c.get("items") or c.get("info") or []
+        out.append({"name": name, "status": c["status"], "message": c.get("message") or "",
+                    "items": [_item_text(i) for i in items[:CHECK_ITEMS_MAX]],
+                    "more": max(0, len(items) - CHECK_ITEMS_MAX)})
+    # a build.json that only lists names still gets one row per problem
+    seen = {c["name"] for c in out}
+    for key, status in (("errors", "fail"), ("warnings", "warn")):
+        out += [{"name": n, "status": status, "message": "", "items": [], "more": 0}
+                for n in build.get(key) or [] if n not in seen]
+    return out
 
 
 def attempt_entry(ws: Workspace, st: dict, page: str, aid: str) -> dict:
@@ -43,6 +77,7 @@ def attempt_entry(ws: Workspace, st: dict, page: str, aid: str) -> dict:
         "producer": {"agent": prod.get("agent", ""), "model": prod.get("model", ""), "effort": prod.get("effort", "")},
         "created": meta.get("created") or "", "status": status,
         "theme": meta.get("theme"), "library_rev": meta.get("library_rev"),
+        "assigned_producer": meta.get("assigned_producer"), "resolved_producer": meta.get("resolved_producer"),
         "ui_requests": meta.get("ui_requests", []), "targets": meta.get("targets", []),
         "build": None,
         "files": {
@@ -62,7 +97,7 @@ def attempt_entry(ws: Workspace, st: dict, page: str, aid: str) -> dict:
         entry["error"] = err
     if b:
         entry["build"] = {"ok": bool(b.get("ok")), "warnings": list(b.get("warnings") or []),
-                          "errors": list(b.get("errors") or []),
+                          "errors": list(b.get("errors") or []), "checks": failed_checks(b),
                           "pdf_bytes": (b.get("pdf") or {}).get("bytes"), "built_at": b.get("built_at"),
                           # engine: chrome/edge/chromium, or webkit for builds before 3.0 (DESIGN §14.3)
                           "engine": str(b.get("engine") or "webkit"), "engine_version": b.get("engine_version") or "",

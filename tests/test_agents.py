@@ -10,9 +10,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 from typing import Dict, Optional, Tuple
 
-from helpers import DRAFTER_PY
+from helpers import DRAFTER_PY, WorkspaceCase, run
 
 SECRET_EMAIL = "someone@example.com"
 SECRET_ORG = "Secret Org Name"
@@ -36,8 +37,13 @@ esac
 
 CODEX_MODELS = json.dumps({"models": [
     {"slug": "gpt-hidden", "display_name": "GPT-Hidden", "visibility": "hide", "priority": 0},
-    {"slug": "gpt-6-luna", "display_name": "GPT-6-Luna", "visibility": "list", "priority": 5},
+    {"slug": "gpt-5.6-luna", "display_name": "GPT-5.6-Luna", "visibility": "list", "priority": 11},
+    {"slug": "gpt-6-luna", "display_name": "GPT-6-Luna", "visibility": "list", "priority": 8},
     {"slug": "gpt-6.2-sol", "display_name": "GPT-6.2-Sol", "visibility": "list", "priority": 1},
+    {"slug": "gpt-6-astra", "display_name": "GPT-6-Astra", "visibility": "list", "priority": 6},
+    {"slug": "gpt-6.2-astra", "display_name": "GPT-6.2-Astra", "visibility": "list", "priority": 2},
+    {"slug": "gpt-6.1-terra", "display_name": "GPT-6.1 Terra", "visibility": "list", "priority": 3},
+    {"slug": "gpt-6.1-sol", "display_name": "GPT-6.1-Sol", "visibility": "list", "priority": 5},
 ]})
 
 CODEX_OK = """#!/bin/sh
@@ -68,6 +74,11 @@ case "$*" in
     printf 'gemini-4-neon-high\\tGemini 4 Neon (High)\\n'
     printf 'gemini-4-neon-medium\\tGemini 4 Neon (Medium)\\n'
     printf 'gemini-4-carbon-medium\\tGemini 4 Carbon (Medium)\\n'
+    printf 'gemini-4-hydrogen-high\\tGemini 4 Hydrogen (High)\\n'
+    printf 'gemini-4-hydrogen-medium\\tGemini 4 Hydrogen (Medium)\\n'
+    printf 'gemini-3.5-hydrogen-medium\\tGemini 3.5 Hydrogen (Medium)\\n'
+    printf 'gemini-5-argon-high\\tGemini 5 Argon (High)\\n'
+    printf 'gemini-pro-orchestrator-neon\\tOrchestrator (Neon)\\n'
     printf 'claude-opus-5-5-medium\\tClaude Opus 5.5 (Medium)\\n';;
   *) exit 9;;
 esac
@@ -133,30 +144,42 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual(c["version"], "2.1.339")
         self.assertEqual(c["auth"], "ok")
         self.assertIsNone(c["models"])
-        self.assertEqual(c["models_source"], "unknown")
+        self.assertEqual(c["models_source"], "static aliases")
+        self.assertEqual([f["family"] for f in c["families"]], ["Sonnet", "Opus", "Haiku"])
+        self.assertEqual(c["families"][0]["latest_id"], "sonnet")
 
         x = a["codex"]
         self.assertEqual(x["version"], "0.174.0")
         self.assertEqual(x["auth"], "ok")
         self.assertEqual(x["models_source"], "codex debug models")
-        self.assertEqual([m["id"] for m in x["models"]], ["gpt-6.2-sol", "gpt-6-luna"])  # hidden dropped, by priority
+        self.assertEqual(x["models"][0]["id"], "gpt-6.2-sol")  # hidden dropped, by priority
+        self.assertEqual([(f["family"], f["latest_version"], f["latest_id"]) for f in x["families"]], [
+            ("GPT Sol", "6.2", "gpt-6.2-sol"), ("GPT Astra", "6.2", "gpt-6.2-astra"),
+            ("GPT Terra", "6.1", "gpt-6.1-terra"), ("GPT Luna", "6", "gpt-6-luna")])
 
         g = a["agy"]
         self.assertEqual(g["version"], "1.5.26")
         self.assertEqual(g["auth"], "unknown")
         self.assertEqual(g["models_source"], "agy models")
-        self.assertEqual(len(g["models"]), 4)
-        self.assertEqual(g["models"][3]["provider"], "Anthropic")
+        self.assertEqual({m["id"]: m["provider"] for m in g["models"]}["claude-opus-5-5-medium"], "Anthropic")
+        fams = {f["family"]: f for f in g["families"]}
+        # Claude through agy and names without a version are not agy families
+        self.assertEqual(list(fams), ["Gemini Neon", "Gemini Carbon", "Gemini Hydrogen", "Gemini Argon"])
+        self.assertEqual(fams["Gemini Hydrogen"]["latest_version"], "4")
+        self.assertEqual(fams["Gemini Hydrogen"]["latest_id"], "gemini-4-hydrogen-medium")
+        self.assertEqual(fams["Gemini Hydrogen"]["ids_by_effort"],
+                         {"high": "gemini-4-hydrogen-high", "medium": "gemini-4-hydrogen-medium"})
 
         labels = [s["label"] for s in data["suggestion"]]
         self.assertEqual(labels, [
-            "Anthropic default model (claude), effort medium",
-            "OpenAI GPT-6.2-Sol (codex), effort medium",
-            "Google Gemini 4 Neon (agy), effort medium",
+            "Anthropic Claude Sonnet (claude), effort medium",
+            "OpenAI GPT Sol (codex), effort medium",
+            "Google Gemini Neon (agy), effort medium",
         ])
         self.assertEqual([s["slot"] for s in data["suggestion"]], ["a", "b", "c"])
         self.assertEqual(data["suggestion"][2]["model_id"], "gemini-4-neon-medium")
-        self.assertIsNone(data["suggestion"][0]["model_id"])
+        self.assertEqual(data["suggestion"][0]["model_id"], "sonnet")
+        self.assertEqual(data["suggestion"][1]["model_id"], "gpt-6.2-sol")
 
         # no sensitive text from the auth commands, in JSON or text output
         code, _, text = self.agents(as_json=False)
@@ -164,7 +187,9 @@ class AgentsTest(unittest.TestCase):
         for blob in (out, text):
             for secret in (SECRET_EMAIL, SECRET_ORG, SECRET_TOKEN):
                 self.assertNotIn(secret, blob)
-        self.assertIn("a: Anthropic default model (claude), effort medium", text)
+        self.assertIn("a: Anthropic Claude Sonnet (claude), effort medium", text)
+        self.assertIn("families: GPT Sol, GPT Astra, GPT Terra, GPT Luna", text)
+        self.assertNotIn("6.2", text.split("suggestion")[1])
         self.assertIn("[auth unknown]", text)
 
     def test_more_slots_rotate_models(self) -> None:
@@ -173,11 +198,11 @@ class AgentsTest(unittest.TestCase):
         code, data, out = self.agents("--slots", "5")
         self.assertEqual(code, 0, out)
         self.assertEqual([s["label"] for s in data["suggestion"]], [
-            "OpenAI GPT-6.2-Sol (codex), effort medium",       # auth ok comes first
-            "Google Gemini 4 Neon (agy), effort medium",
-            "OpenAI GPT-6-Luna (codex), effort medium",
-            "Google Gemini 4 Carbon (agy), effort medium",      # one model per family, Claude via agy skipped
-            "OpenAI GPT-6.2-Sol (codex), effort medium",
+            "OpenAI GPT Sol (codex), effort medium",       # auth ok comes first
+            "Google Gemini Neon (agy), effort medium",
+            "OpenAI GPT Astra (codex), effort medium",
+            "Google Gemini Carbon (agy), effort medium",    # one entry per family, Claude via agy skipped
+            "OpenAI GPT Terra (codex), effort medium",
         ])
         self.assertFalse(self.by_cli(data)["claude"]["installed"])
 
@@ -193,8 +218,7 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual(a["codex"]["models"], None)  # empty catalog is not a model list
         self.assertIsNone(a["agy"]["models"])
         self.assertEqual(a["agy"]["models_source"], "unknown")
-        self.assertEqual(sorted({s["cli"] for s in data["suggestion"]}), ["agy"])
-        self.assertEqual(data["suggestion"][0]["label"], "Google default model (agy), effort medium")
+        self.assertEqual(data["suggestion"], [])  # agy lists no model: no "default model" option
 
     def test_none_installed(self) -> None:
         code, data, out = self.agents()
@@ -225,6 +249,141 @@ class AgentsTest(unittest.TestCase):
         code, data, out = self.agents("--slots", "0")
         self.assertEqual(code, 2, out)
         self.assertFalse(data["ok"])
+
+    def test_claude_suggestions(self) -> None:
+        self.fake("claude", CLAUDE_OK)
+        code, data, out = self.agents()
+        self.assertEqual(code, 0, out)
+        self.assertEqual([s["family"] for s in data["suggestion"]], ["Sonnet", "Opus", "Sonnet"])
+
+    # ---------- agents resolve ----------
+
+    def resolve(self, label: str, expect: int = 0) -> dict:
+        code, data, out = self.agents("resolve", label)
+        self.assertEqual(code, expect, "%s\n%s" % (label, out))
+        for secret in (SECRET_EMAIL, SECRET_ORG, SECRET_TOKEN):
+            self.assertNotIn(secret, out)
+        return data
+
+    def install_all(self) -> None:
+        self.fake("claude", CLAUDE_OK)
+        self.fake("codex", CODEX_OK)
+        self.fake("agy", AGY_OK)
+
+    def test_resolve_loose_input(self) -> None:
+        self.install_all()
+        # label -> (cli, model ID, effort, pinned)
+        cases = {
+            "sonnet": ("claude", "sonnet", "medium", False),
+            "Claude Sonnet medium": ("claude", "sonnet", "medium", False),
+            "Anthropic Claude Opus (claude), effort high": ("claude", "opus", "high", False),
+            "Sonnet 5.5": ("claude", "claude-sonnet-5-5", "medium", True),
+            "claude-sonnet-5-5": ("claude", "claude-sonnet-5-5", "medium", True),
+            "hydrogen medium": ("agy", "gemini-4-hydrogen-medium", "medium", False),
+            "Google Gemini Hydrogen (agy), effort medium": ("agy", "gemini-4-hydrogen-medium", "medium", False),
+            "Gemini 4 Hydrogen": ("agy", "gemini-4-hydrogen-medium", "medium", True),
+            "Gemini 3.5 Hydrogen": ("agy", "gemini-3.5-hydrogen-medium", "medium", True),
+            "hydrogen high": ("agy", "gemini-4-hydrogen-high", "high", False),
+            "gemini-4-hydrogen-high": ("agy", "gemini-4-hydrogen-high", "high", True),
+            "Codex high": ("codex", "gpt-6.2-sol", "high", False),
+            "OpenAI GPT Sol (codex), effort medium": ("codex", "gpt-6.2-sol", "medium", False),
+            "GPT Terra": ("codex", "gpt-6.1-terra", "medium", False),
+            "luna": ("codex", "gpt-6-luna", "medium", False),
+            "GPT-6.1-Sol": ("codex", "gpt-6.1-sol", "medium", True),
+        }
+        for label, want in cases.items():
+            r = self.resolve(label)
+            self.assertEqual((r["cli"], r["model_id"], r["effort"], r["pinned"]), want, label)
+            self.assertTrue(r["ok"])
+            self.assertEqual(r["label"], label)
+        r = self.resolve("hydrogen")
+        self.assertTrue(r["effort_in_model"])
+        self.assertEqual((r["family"], r["version"], r["provider"]), ("Gemini Hydrogen", "4", "Google"))
+        self.assertFalse(self.resolve("GPT Sol")["effort_in_model"])
+        self.assertIn("no model family named", self.resolve("Codex high")["note"])
+
+    def test_resolve_missing_variant(self) -> None:
+        self.install_all()
+        r = self.resolve("argon")  # only a high variant is listed
+        self.assertEqual((r["model_id"], r["effort"]), ("gemini-5-argon-high", "high"))
+        self.assertIn("no medium variant", r["note"])
+
+    def test_resolve_failures(self) -> None:
+        self.fake("codex", CODEX_OK)
+        self.fake("agy", AGY_OK)
+        for label, reason in (
+            ("sonnet", "claude is not installed"),
+            ("GPT-9-Sol", "has no version 9"),
+            ("GPT Nova", "no model family \"nova\""),
+            ("Claude Sonnet (agy)", "no model family \"sonnet\""),
+            ("GPT 6.1", "version number without a model family"),
+            ("GPT Sol or Gemini Neon", "more than one CLI"),
+            ("somebody", "no installed CLI offers"),
+            ("high", "names no CLI"),
+            ("GPT Sol low high", "more than one effort"),
+        ):
+            r = self.resolve(label, expect=2)
+            self.assertFalse(r["ok"], label)
+            self.assertIn(reason, r["error"], label)
+            self.assertIsNone(r["model_id"], label)
+
+    def test_resolve_text_output(self) -> None:
+        self.install_all()
+        code, _, text = self.agents("resolve", "sonnet", as_json=False)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(text.strip(), "claude  sonnet  effort medium  (Anthropic Claude Sonnet, latest)")
+        code, _, text = self.agents("resolve", "GPT-6.1-Sol", as_json=False)
+        self.assertIn("(OpenAI GPT Sol 6.1, pinned)", text)
+        code, _, text = self.agents("resolve", "nothing", as_json=False)
+        self.assertEqual(code, 2)
+        self.assertIn("cannot resolve", text)
+
+
+class RoundResolveTest(WorkspaceCase):
+    """`round new` records what each slot's producer label means (DESIGN §15)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        self.calls = self.tmp / "calls"
+        script = AGY_OK.replace("#!/bin/sh\n", "#!/bin/sh\necho \"$*\" >> '%s'\n" % self.calls)
+        p = self.bin / "agy"
+        p.write_text(script, encoding="utf-8")
+        p.chmod(0o755)
+        patcher = mock.patch.dict(os.environ, {"PATH": os.pathsep.join([str(self.bin), "/usr/bin", "/bin"])})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_round_new_records_resolution(self) -> None:
+        r = self.cli("round", "new", "s01", "--slots", "4", "--producer", "a=Google Gemini Hydrogen (agy)",
+                     "--producer", "b=neon high", "--producer", "c=Anthropic Claude Sonnet (claude)")
+        a = self.meta("s01", "r01-a")["resolved_producer"]
+        self.assertEqual((a["ok"], a["model_id"], a["effort"]), (True, "gemini-4-hydrogen-medium", "medium"))
+        self.assertEqual(r["resolved"]["r01-b"]["model_id"], "gemini-4-neon-high")
+        c = self.meta("s01", "r01-c")["resolved_producer"]  # claude is not on PATH: the round still starts
+        self.assertFalse(c["ok"])
+        self.assertIn("not installed", c["note"])
+        self.assertIsNone(self.meta("s01", "r01-d")["resolved_producer"])
+        self.assertIsNone(r["resolved"]["r01-d"])
+        brief = self.read("pages/s01/BRIEF.md")
+        self.assertIn("| r01-a | Google Gemini Hydrogen (agy) → gemini-4-hydrogen-medium, medium | |", brief)
+        self.assertIn("| r01-c | Anthropic Claude Sonnet (claude) → not resolved | |", brief)
+        self.assertIn("| r01-d |  | |", brief)
+        self.assertEqual(self.calls.read_text().split(), ["models"])  # listed once for two slots
+
+    def test_text_output_variant_and_no_resolve(self) -> None:
+        code, _, text = run(self.ws, "round", "new", "s01", "--slots", "2", "--producer", "a=hydrogen",
+                            "--producer", "b=sonnet", as_json=False)
+        self.assertEqual(code, 0, text)
+        self.assertIn("r01-a: agy  gemini-4-hydrogen-medium  effort medium  (Google Gemini Hydrogen, latest)", text)
+        self.assertIn("warning: r01-b: cannot resolve \"sonnet\"", text)
+        self.cli("round", "new", "s01", "--variant", "x", "--from", "r01-a", "--producer", "a=neon")
+        self.assertEqual(self.meta("s01", "r01-a-x")["resolved_producer"]["model_id"], "gemini-4-neon-medium")
+        self.calls.unlink()
+        r = self.cli("round", "new", "s01", "--slots", "1", "--producer", "a=neon", "--no-resolve")
+        self.assertIsNone(r["resolved"]["r02-a"])
+        self.assertFalse(self.calls.exists())
 
 
 if __name__ == "__main__":

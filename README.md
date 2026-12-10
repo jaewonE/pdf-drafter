@@ -73,12 +73,14 @@ Open **⚙ Settings** to change view preferences and, in live mode, save workspa
 
 ## Gallery
 
-During setup the agent asks about gallery mode, draft count and slot assignments, style references, and who should maintain the library. Opening the gallery uses the saved mode. Live is the default and runs on 127.0.0.1. Several projects can have live galleries open at once.
+During setup the agent asks about gallery mode, draft count and slot assignments, style references, and who should maintain the library. Agents are chosen by model family, such as Claude Sonnet, GPT Sol or Gemini Neon: the latest version is used, at effort medium, unless you name another. A setting you change later is saved for the following rounds unless you say it is for this time only. Opening the gallery uses the saved mode. Live is the default and runs on 127.0.0.1. Several projects can have live galleries open at once.
 
 - **Live** (the URL): *Select* and *Feedback* save immediately. **Export ▾** saves a PDF of the deck, a Zip of the selected images, or a Zip of every version's images; a save dialog asks where each time (where none is available, the browser downloads the file).
 - **File** (`_gallery/index.html`): read-only, shown by a "File mode · read-only" badge next to the title. Select, Feedback and Export look disabled; hover them for an explanation, click them to copy a sentence to paste to your agent. The PDF can always be built by the agent or with `drafter.py export pdf` / `deck build`, with or without the gallery.
 
 Switch between **Slides** and **Library** at the top. The left sidebar lists pages or sheets and has a **⚙ Settings** button at the bottom. Open a draft to view its HTML, image (2x), and report. For library drafts, the HTML opens with the styles saved at build time. The viewer can also load the current styles.
+
+Below the feedback box, **About this draft** shows its description, producer, theme and parent, and explains each check warning or error. Scroll down there to shrink the preview (to half size at most) and see more; scroll back up to restore it.
 
 Viewer keys:
 - ← / →: previous or next draft

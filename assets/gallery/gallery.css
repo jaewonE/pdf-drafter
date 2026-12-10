@@ -346,8 +346,31 @@ main { padding: 16px 24px 64px; min-width: 0; }
 
 .modal-foot {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 320px); gap: 16px;
-  border-top: 1px solid var(--line); padding: 8px 14px 10px; max-height: 32vh; overflow: auto;
+  grid-auto-rows: min-content; align-content: start;
+  border-top: 1px solid var(--line); padding: 8px 14px 10px; max-height: 34vh; flex: none; overflow: auto;
 }
+.foot-fb { grid-column: 1; grid-row: 1; }
+.foot-about { grid-column: 1; grid-row: 2; min-width: 0; border-top: 1px solid var(--line); padding-top: 8px; }
+.foot-sel { grid-column: 2; grid-row: 1 / span 2; align-self: start; }
+.about-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0 0 10px; font-size: 13px; }
+.about-list dt { color: var(--muted); }
+.about-list dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.check-ok { color: var(--ok); font-size: 13px; }
+.check-none { color: var(--muted); font-size: 13px; }
+.check-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.check { border: 1px solid #f0d6a8; border-left: 3px solid var(--warn); border-radius: 6px; padding: 6px 10px; font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
+.check.fail { border-color: #f3bbb5; border-left-color: var(--bad); }
+.check.info { border-color: var(--line); border-left-color: var(--muted); }
+.check-head { display: flex; gap: 6px; align-items: baseline; font-weight: 650; }
+.check-icon, .check-status { color: var(--warn); }
+.check.fail .check-icon, .check.fail .check-status { color: var(--bad); }
+.check.info .check-icon, .check.info .check-status { color: var(--muted); }
+.check-status { font-size: 11px; }
+.check-msg { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.check-items { margin-top: 2px; font-size: 12px; }
+.check-items summary { cursor: pointer; color: var(--accent); }
+.check-items ul { margin: 4px 0 0; padding-left: 16px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.check-more { color: var(--muted); }
 .foot-h { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
 .fb-list { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
 .fb-empty { color: var(--muted); font-size: 12px; }
@@ -405,7 +428,8 @@ body.presenting { overflow: hidden; }
   .nav-title { max-width: 160px; }
   .band, :root[data-thumb] .band { grid-template-columns: 1fr; }
   .modal-panel { inset: 8px; }
-  .modal-foot { grid-template-columns: 1fr; }
+  .modal-foot { grid-template-columns: minmax(0, 1fr); }
+  .foot-fb, .foot-about, .foot-sel { grid-column: 1; grid-row: auto; }
 }
 
 /* mode badge next to the title (DESIGN §12.7) */

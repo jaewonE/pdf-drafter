@@ -35,6 +35,20 @@
     return "data:text/html;charset=utf-8," + encodeURIComponent(s);
   }
 
+  var CHECK_SAMPLES = {
+    blur_effects: ["", ["div.card · box-shadow blur 12px"]],
+    min_font_px: ["below 16px", ["p.caption · 12px · 'Source: internal survey'", "span.tag · 14px · 'beta'"]],
+    external_requests: ["", ["index.html: https://fonts.example.com/inter.css"]],
+    overflow: ["9 found (showing 7)", ["div.diagram · outside · 40px past the right edge", "p.note · clipped",
+      "li:nth-child(1) · clipped", "li:nth-child(2) · clipped", "li:nth-child(3) · clipped"], 2],
+    type3_fonts: ["a system font was written as Type 3 outlines: use a local font file (library/fonts/)",
+      ["Type 3 font (Type3) with vector outlines (text stays selectable)"]]
+  };
+  function sampleCheck(name, status) {
+    var s = CHECK_SAMPLES[name] || ["", []];
+    return { name: name, status: status, message: s[0], items: s[1], more: s[2] || 0 };
+  }
+
   var counter = 0;
   function attempt(page, o) {
     var n = counter++;
@@ -48,8 +62,12 @@
       title: o.title || "", summary: o.summary || "",
       producer: o.producer || { agent: "claude-code", model: "sonnet", effort: "medium" },
       created: o.created, status: status,
+      theme: "default", library_rev: "20261208T100000",
+      assigned_producer: o.assigned || null, resolved_producer: o.resolved || null,
       build: status === "pending" ? null : {
         ok: status === "done", warnings: o.warnings || [], errors: o.errors || [],
+        checks: (o.errors || []).map(function (c) { return sampleCheck(c, "fail"); })
+          .concat((o.warnings || []).map(function (c) { return sampleCheck(c, "warn"); })),
         pdf_bytes: status === "done" ? 180000 + n * 7919 : null
       },
       files: {
@@ -92,7 +110,9 @@
           { round: 1, parent_summary: null, first_request: "A calm cover with the project name and one line.", attempts: [
             attempt("p01", { id: "r01-a", title: "Centered title", summary: "Large centered title, thin rule below.", children: ["r02-a", "r02-b"], created: "2026-12-06T10:00:00+09:00" }),
             attempt("p01", { id: "r01-b", title: "Left-aligned grid", summary: "Twelve-column grid, title top-left.", created: "2026-12-06T10:05:00+09:00", producer: { agent: "codex", model: "sol", effort: "medium" } }),
-            attempt("p01", { id: "r01-c", title: "Photo background", summary: "Full-bleed photo with dark overlay.", created: "2026-12-06T10:07:00+09:00", warnings: ["blur_effects"] })
+            attempt("p01", { id: "r01-c", title: "Photo background", summary: "Full-bleed photo with dark overlay.", created: "2026-12-06T10:07:00+09:00", warnings: ["blur_effects", "type3_fonts"],
+              assigned: "Anthropic Claude Sonnet (claude), effort medium",
+              resolved: { ok: true, cli: "claude", model_id: "sonnet", effort: "medium", note: "" } })
           ] },
           { round: 2, parent_summary: "r01-a", first_request: "Keep r01-a but make the title bigger.", attempts: [
             attempt("p01", { id: "r02-a", parent: "r01-a", title: "Bigger title", summary: "Title at 120px, subtitle under it.", created: "2026-12-07T09:00:00+09:00" }),

@@ -284,7 +284,7 @@ class RoundDefaultsTest(WorkspaceCase):
         self.assertTrue(d["changed"])
         self.assertEqual(self.config()["round_defaults"], {
             "slots": 3, "producers": {"a": "Claude Sonnet medium", "b": "Codex sol | high", "c": "Gemini via agy"}})
-        r = self.cli("round", "new", "s01")
+        r = self.cli("round", "new", "s01", "--no-resolve")
         self.assertEqual(r["attempts"], ["r01-a", "r01-b", "r01-c"])
         self.assertTrue(r["slots_from_defaults"])
         self.assertEqual(self.meta("s01", "r01-a")["assigned_producer"], "Claude Sonnet medium")
@@ -293,18 +293,20 @@ class RoundDefaultsTest(WorkspaceCase):
         self.assertIn("| r01-a | Claude Sonnet medium | |", brief)
         self.assertIn("| r01-b | Codex sol \\| high | |", brief)
         # this round only: 2 slots, slot a overridden, slot b cleared
-        r = self.cli("round", "new", "s01", "--slots", "2", "--producer", "a=Opus", "--producer", "b=")
+        r = self.cli("round", "new", "s01", "--slots", "2", "--producer", "a=Opus", "--producer", "b=",
+                     "--no-resolve")
         self.assertEqual(r["producers"], {"r02-a": "Opus", "r02-b": None})
         self.assertIsNone(self.meta("s01", "r02-b")["assigned_producer"])
         self.assertIn("| r02-a | Opus | |", self.read("pages/s01/BRIEF.md"))
         self.assertEqual(self.config()["round_defaults"]["producers"]["a"], "Claude Sonnet medium")
         # extra slots beyond the defaults have no producer; build-time meta validation accepts the field
-        r = self.cli("round", "new", "s01", "--slots", "4")
+        r = self.cli("round", "new", "s01", "--slots", "4", "--no-resolve")
         self.assertIsNone(self.meta("s01", "r03-d")["assigned_producer"])
         from drafter.workspace import validate_meta
         self.assertEqual(validate_meta(self.meta("s01", "r03-a"), "s01", "r03-a"), [])
         # variant: producer only when given
-        v = self.cli("round", "new", "s01", "--variant", "full", "--from", "r01-a", "--producer", "a=Opus")
+        v = self.cli("round", "new", "s01", "--variant", "full", "--from", "r01-a", "--producer", "a=Opus",
+                     "--no-resolve")
         self.assertEqual(self.meta("s01", "r01-a-full")["assigned_producer"], "Opus")
         self.cli("round", "new", "s01", "--variant", "x", "--from", "r01-a", "--slots", "2", expect=2)
         # update and clear

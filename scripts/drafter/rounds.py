@@ -118,12 +118,13 @@ def page_list(ws: Workspace) -> List[dict]:
 # ---------- rounds ----------
 
 def _new_meta(page: str, attempt: str, parent: Optional[str], refs: List[str],
-              assigned_producer: Optional[str] = None) -> dict:
+              assigned_producer: Optional[str] = None, resolved_producer: Optional[dict] = None) -> dict:
     pa = parse_attempt(attempt)
     return {
         "page": page, "id": attempt, "round": pa.round, "slot": pa.slot, "variant": pa.variant,
         "parent": parent, "refs": list(refs),
         "assigned_producer": assigned_producer or None,
+        "resolved_producer": resolved_producer,
         "producer": {"agent": "", "model": "", "effort": ""},
         "title": "", "summary": "",
         "created": now_iso(), "status": "pending",
@@ -183,6 +184,25 @@ def parse_producers(items: Optional[List[str]]) -> Dict[str, str]:
     return out
 
 
+def resolve_producers(assigned: Dict[str, Optional[str]]) -> Dict[str, Optional[dict]]:
+    """attempt ID -> `agents resolve` result of its producer label (None without a label).
+    A label that cannot be resolved comes back with ok=False; it never stops the round."""
+    from .agents import Resolver, resolve_label
+    resolver = Resolver()  # each CLI's model list is read once per command
+    return {aid: resolve_label(label, resolver) if label else None for aid, label in assigned.items()}
+
+
+def _producer_cells(assigned: Dict[str, Optional[str]], resolved: Dict[str, Optional[dict]]) -> Dict[str, Optional[str]]:
+    """Text of the brief's Producer column: `label → model_id, effort`."""
+    out = {}
+    for aid, label in assigned.items():
+        r = resolved.get(aid)
+        if label and r:
+            label += " → %s, %s" % (r["model_id"], r["effort"]) if r["ok"] else " → not resolved"
+        out[aid] = label
+    return out
+
+
 def set_defaults(ws: Workspace, slots: Optional[int], producers: Dict[str, str], clear: bool) -> dict:
     """`defaults`: update drafter.json round_defaults (DESIGN §12.6). Returns the new value."""
     with ws.edit_config():
@@ -216,7 +236,7 @@ def _update_defaults(ws, slots, producers, clear):
 
 def round_new(ws: Workspace, page: str, slots: Optional[int], parent: Optional[str], refs: List[str],
               round_no: Optional[int] = None, producers: Optional[Dict[str, str]] = None,
-              theme=None, targets=None) -> dict:
+              theme=None, targets=None, resolve: bool = True) -> dict:
     from .library import theme_for
     from .sheets import BASE, targets_for
     ws.require_page(page)
@@ -267,10 +287,11 @@ def round_new(ws: Workspace, page: str, slots: Optional[int], parent: Optional[s
     by_slot = dict(rd.get("producers") or {})
     by_slot.update(producers or {})  # this round only; an empty value clears the default
     assigned = {aid: (by_slot.get(parse_attempt(aid).slot) or None) for aid in made}
+    resolved = resolve_producers(assigned) if resolve else {aid: None for aid in made}
     for aid in made:
         d = adir / aid
         copied = _seed_files(ws, page, aid, d, src, theme)
-        meta = _new_meta(page, aid, parent, refs, assigned[aid])
+        meta = _new_meta(page, aid, parent, refs, assigned[aid], resolved[aid])
         if theme:
             meta.update(theme=theme, ui_requests=[])
         if sheet:
@@ -279,14 +300,16 @@ def round_new(ws: Workspace, page: str, slots: Optional[int], parent: Optional[s
         write_json_atomic(d / "meta.json", meta)
     with st_mod.edit(ws.root) as st:
         fb = [] if appending else st_mod.open_feedback(st, page)
-        brief_action = add_round(ws.page_dir(page) / "BRIEF.md", round_no, made, parent, refs, fb, assigned, theme)
+        brief_action = add_round(ws.page_dir(page) / "BRIEF.md", round_no, made, parent, refs, fb,
+                                 _producer_cells(assigned, resolved), theme)
         for f in fb:
             f["status"] = "applied"
             f["applied_in"] = "r%02d" % round_no
     for aid in made:
         write_text_atomic(adir / aid / "PROMPT.md", build_prompt(ws, page, aid))
     return {"page": page, "round": round_no, "attempts": made, "parent": parent, "refs": refs,
-            "seeded": copied, "brief": brief_action, "producers": assigned, "slots_from_defaults": slots_default, "feedback_applied": [f["id"] for f in fb],
+            "seeded": copied, "brief": brief_action, "producers": assigned, "resolved": resolved,
+            "slots_from_defaults": slots_default, "feedback_applied": [f["id"] for f in fb],
             "dirs": [str(adir / a) for a in made]}
 
 
@@ -322,7 +345,8 @@ def _switch_theme(path, theme):
 
 
 def round_variant(ws: Workspace, page: str, variant: str, source: str,
-                  producers: Optional[Dict[str, str]] = None, theme=None, targets=None) -> dict:
+                  producers: Optional[Dict[str, str]] = None, theme=None, targets=None,
+                  resolve: bool = True) -> dict:
     from .library import theme_for
     from .sheets import targets_for
     ws.require_page(page)
@@ -346,7 +370,8 @@ def round_variant(ws: Workspace, page: str, variant: str, source: str,
     if requested_theme and (d / "index.html").is_file():
         _switch_theme(d / "index.html", theme)
     assigned = (producers or {}).get(sp.slot) or None  # variants get a producer only when given
-    meta = _new_meta(page, aid, source, [], assigned)
+    resolved = resolve_producers({aid: assigned})[aid] if resolve else None
+    meta = _new_meta(page, aid, source, [], assigned, resolved)
     if theme:
         meta.update(theme=theme, ui_requests=[])
     if sheet:
@@ -358,10 +383,11 @@ def round_variant(ws: Workspace, page: str, variant: str, source: str,
     write_json_atomic(d / "meta.json", meta)
     if theme:
         with st_mod.edit(ws.root):
-            add_round(ws.page_dir(page) / "BRIEF.md", sp.round, [aid], source, [], [], {aid: assigned}, theme)
+            add_round(ws.page_dir(page) / "BRIEF.md", sp.round, [aid], source, [], [],
+                      _producer_cells({aid: assigned}, {aid: resolved}), theme)
     write_text_atomic(d / "PROMPT.md", build_prompt(ws, page, aid))
     return {"page": page, "attempt": aid, "from": source, "seeded": copied, "dir": str(d),
-            "assigned_producer": assigned}
+            "assigned_producer": assigned, "resolved": resolved}
 
 
 # ---------- prompt ----------
