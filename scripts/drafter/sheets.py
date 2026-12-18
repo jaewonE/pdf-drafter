@@ -48,6 +48,73 @@ def fragment_facts(text):
     return parser
 
 
+VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+
+
+class _PageTag(HTMLParser):
+    """Find the start tag that serves as the page box of a template example."""
+
+    def __init__(self, text):
+        super().__init__()
+        self.lines = [0]
+        for line in text.split("\n"):
+            self.lines.append(self.lines[-1] + len(line) + 1)
+        self.stack = []
+        self.page = None   # first element with class "page"
+        self.roots = []    # top-level elements; None stands for top-level text
+        self.feed(text)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        line, column = self.getpos()
+        start = self.lines[line - 1] + column
+        found = (start, start + len(self.get_starttag_text()), tag, attrs)
+        if not self.stack:
+            self.roots.append(found)
+        if self.page is None and "page" in (dict(attrs).get("class") or "").split():
+            self.page = found
+        if tag not in VOID_TAGS:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag in self.stack:
+            while self.stack.pop() != tag:
+                pass
+
+    def handle_data(self, data):
+        if not self.stack and data.strip():
+            self.roots.append(None)
+
+
+def template_page(text, ident, theme):
+    """The example as a full page, as a page draft would use it.
+
+    The page box is the example's own `.page`, or its single `data-template` root, or a new
+    element around anything else. It gets the draft's theme and the `data-sheet-item` mark.
+    """
+    marks = {"data-theme": theme, "data-sheet-item": ident}
+    facts = _PageTag(text)
+    box = facts.page
+    if box is None and len(facts.roots) == 1 and facts.roots[0] and "data-template" in dict(facts.roots[0][3]):
+        box = facts.roots[0]
+    if box is None:
+        return '<section class="page" data-theme="%s" data-sheet-item="%s">%s</section>' % (
+            escape(theme), escape(ident), text)
+    start, end, tag, attrs = box
+    attrs = dict(attrs)
+    classes = (attrs.get("class") or "").split()
+    if "page" not in classes:
+        attrs["class"] = " ".join(["page"] + classes)
+    attrs.update(marks)
+    opening = "<%s%s>" % (tag, "".join(
+        " " + name if value is None else ' %s="%s"' % (name, escape(value)) for name, value in attrs.items()))
+    return text[:start] + opening + text[end:]
+
+
+def item_label(item):
+    return "%s · %s" % (item["id"], item["name"])
+
+
 def expected_items(catalog, prefix):
     kind = SHEETS[prefix][1]
     if kind == "theme":
@@ -224,13 +291,10 @@ def assemble(ws, sheet, adir, meta, catalog):
         item = catalog_items[ident]
         text = _example(ws, item, examples)
         if prefix == "tpl":
-            text = '<div class="sheet-template"><section class="page sheet-template-page">' + text + '</section></div>' \
-                if "page" not in fragment_facts(text).classes else '<div class="sheet-template">' + text + '</div>'
-        fragments.append('<article data-sheet-item="%s"><strong class="sheet-id">%s · %s</strong>%s</article>'
-                         % (escape(ident), escape(ident), escape(item["name"]), text))
-    # Library examples can include a full-sized page. Scale its frame in the
-    # sheet while keeping the example's original grid and component CSS.
-    zoom = 0.56 if prefix == "tpl" else 1
+            fragments.append(template_page(text, ident, theme))
+            continue
+        fragments.append('<article data-sheet-item="%s"><strong class="sheet-id">%s</strong>%s</article>'
+                         % (escape(ident), escape(item_label(item)), text))
     # Show all themes side by side when they fit and paginate narrow sheets.
     columns = min(len(ids), max(1, (ws.width - 64) // 330)) if prefix == "thm" else 1
     styles = """
@@ -238,12 +302,21 @@ def assemble(ws, sheet, adir, meta, catalog):
 .sheet h1 { margin: 0; font: var(--size-h2)/1.2 var(--font-heading); }
 .sheet-items { display: grid; grid-template-columns: repeat(%d, minmax(0, 1fr)); gap: var(--gap); }
 .sheet-id { display: block; margin-bottom: var(--gap); color: var(--color-muted); }
-.sheet-template { zoom: %s; }
 .sheet-theme { background: var(--color-surface); color: var(--color-text); padding: var(--gap);
   border: var(--line-width) solid var(--color-line); display: grid; gap: var(--gap); }
 .sheet-swatches, .sheet-backgrounds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
 .sheet-swatch, .sheet-backgrounds > div { min-height: calc(2 * var(--gap)); border: var(--line-width) solid var(--color-line); }
-""" % (max(1, columns), zoom)
+""" % max(1, columns)
+    title = SHEETS[prefix][0]
+    if prefix == "tpl":
+        # A template sheet is the template itself at page size. Nothing of the
+        # sheet (styles, title, labels, the `sheet` class) may reach it; the
+        # gallery shows the item's ID and name.
+        styles = ""
+        body = "\n".join(fragments) or '<section class="page" data-theme="%s"></section>' % escape(theme)
+    else:
+        body = ('<section class="page sheet" data-theme="%s"><h1>%s · %s</h1><div class="sheet-items">%s</div></section>'
+                % (escape(theme), escape(sheet), escape(title), "\n".join(fragments)))
     head = '<link rel="stylesheet" href="%s">\n<style>%s</style>\n<style>%s</style>' % (
         escape(rel_posix(ws.library_dir / "library.css", adir)), styles, "\n".join(overlay))
     script = ""
@@ -254,12 +327,9 @@ if (%s.includes(theme)) {
   document.querySelectorAll(".page").forEach(page => page.dataset.theme = theme);
 }
 </script>""" % json.dumps(list(catalog["themes"]))
-    title = SHEETS[prefix][0]
     markup = ('<!doctype html>\n<html lang="%s"><meta charset="utf-8"><title>%s %s</title>\n%s\n'
-              '<body><section class="page sheet" data-theme="%s"><h1>%s · %s</h1>'
-              '<div class="sheet-items">%s</div></section>%s</body></html>\n'
-              % (escape(ws.lang), escape(sheet), escape(title), head, escape(theme),
-                 escape(sheet), escape(title), "\n".join(fragments), script))
+              '<body>%s%s</body></html>\n'
+              % (escape(ws.lang), escape(sheet), escape(title), head, body, script))
     write_text_atomic(adir / "index.html", markup)
     return skipped
 
@@ -277,7 +347,10 @@ def _build_base(ws, sheet, ids, catalog):
     meta, _ = ws.read_meta(sheet, BASE)
     if not meta:
         meta = _new_meta(sheet, BASE, None, [])
-    meta.update({"title": SHEETS[page_group(sheet)][0], "theme": theme_for(ws),
+    title = SHEETS[page_group(sheet)][0]
+    if page_group(sheet) == "tpl":
+        title = ", ".join(item_label(item) for item in catalog["items"] if item["id"] in ids) or title
+    meta.update({"title": title, "theme": theme_for(ws),
                  "sheet_items": ids, "targets": [], "ui_requests": []})
     ws.write_meta(sheet, BASE, meta)
     return build_attempt(ws, sheet, BASE, catalog=catalog)
@@ -326,7 +399,8 @@ def _build_sheets(ws, catalog, sheet):
         next_number = 1
         while pending:
             number, current = _sheet_number(ws, prefix, next_number)
-            limit = len(pending) if prefix == "thm" else min(12, len(pending))
+            # One template fills a whole sheet; other kinds share one while they fit.
+            limit = {"thm": len(pending), "tpl": 1}.get(prefix, min(12, len(pending)))
             while limit > 1 and _measure_sheet(ws, current, pending[:limit], catalog):
                 limit = (limit + 1) // 2
             if not sheet or sheet == current:
@@ -372,7 +446,7 @@ def check_sheets(ws, catalog):
             if meta.get("library_rev") != catalog["rev"]:
                 errors.append("%s/%s: sheet needs regeneration for rev %s" % (sheet, BASE, catalog["rev"]))
             if not index.is_file() or fragment_facts(index.read_text(encoding="utf-8")).items != ids:
-                errors.append("%s: sheet labels differ from its item list" % sheet)
+                errors.append("%s: sheet items differ from its item list" % sheet)
             seen.extend(ids)
         if sorted(seen) != sorted(expected_items(catalog, prefix)):
             errors.append("%s sheets do not match the catalog; run lib sheet" % SHEETS[prefix][0])

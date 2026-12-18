@@ -477,6 +477,7 @@ body.stale .band-unsel { opacity: .45; cursor: not-allowed; }
 .sheet-preview { display: block; width: 100%; padding: 0; border: 0; border-radius: 0; }
 .sheet-preview .thumb { width: 100%; }
 .sheet-caption { display: flex; align-items: center; flex-wrap: wrap; padding: 10px 12px; gap: 8px; }
+.sheet-name { min-width: 0; overflow-wrap: anywhere; }
 .sheet-caption button { margin-left: auto; }
 .sheet-section.folded { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 10px 12px; }
 .sheet-section.folded > summary { cursor: pointer; font-weight: 650; }

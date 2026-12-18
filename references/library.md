@@ -114,7 +114,7 @@ Gaps and outer padding come only from tokens, so pages differ only in proportion
 
 ### Example fragments
 
-Each element, component and template has one fragment in `examples/`: plain HTML using only library classes, with realistic placeholder copy. `lib sheet` assembles the sheets from these fragments, and producers copy them as a starting point. A fragment must render correctly inside any theme.
+Each element, component and template has one fragment in `examples/`: plain HTML using only library classes, with realistic placeholder copy. `lib sheet` assembles the sheets from these fragments, and producers copy them as a starting point. A fragment must render correctly inside any theme. A template's fragment is either a whole `<section class="page …" data-template="…">` or only its `data-template` root; on the sheet that root becomes the `.page` element, and `data-theme` is set to the draft's theme.
 
 ### LIBRARY.md
 
@@ -239,12 +239,14 @@ Sheets are pages that show the library. They live in `library/sheets/<sheet>/` a
 
 | Sheet ID | Shows | In the gallery |
 |---|---|---|
-| `tpl01`… | Templates, each with example components in its slots | Emphasized |
+| `tpl01`… | One template per sheet at full page size, with example components in its slots | Emphasized |
 | `cmp01`… | Components grouped by kind (one sheet per group if needed) | Emphasized |
 | `thm01` | Themes side by side: color swatches, type scale, backgrounds | Collapsed |
 | `elm01` | Element catalog | Collapsed |
 
-- Every item on a sheet carries its ID label, so the user can point at it.
+- A template sheet looks exactly like a page made from that template: no scaling, sheet title or label. The gallery shows the item's ID and name (`T07 · content-2col`) in the Library tile, the sidebar and the viewer title.
+- On the other sheets every item carries its ID label. Either way the user can point at an item by its ID.
+- Overflow and the other page checks apply to a template sheet at its real size.
 - `drafter lib sheet` assembles each sheet's **base draft** (`r00-a`) from the example fragments. The UI agent does not draw sheets by hand, so sheets always match the CSS.
 
 ### Changing items through sheet rounds
@@ -279,7 +281,7 @@ Errors (exit 1; `library.css` and `LIBRARY.md` are not regenerated while errors 
 6. **Theme `@font-face` files:** Every local (non-`http:`, non-`data:`) `url(...)` in a theme's `@font-face` `src` must resolve to an existing file inside `library/fonts/`.
 7. **Theme font availability:** Every non-generic, non-`var(...)`, non-`initial` font family referenced by a `--font-*` token in any theme that is not declared by a local `@font-face` in `library/fonts/` is probed in the headless browser; any font that is neither local nor installed on the system is an **error**.
 8. **Required files:** Every workspace-relative path in `library.json` → `required_files` must exist inside the workspace.
-9. **Library sheets (`check_sheets`):** For each sheet group (`tpl`, `cmp`, `thm`, `elm`), every sheet's base draft `r00-a` must have a passing build with no `sheet_overflow`, its `meta.library_rev` must equal `catalog.rev`, the `data-sheet-item` labels in `index.html` must match `meta.sheet_items`, and the union of `sheet_items` across sheets in that group must match the non-deprecated items (or themes) in `library.json`.
+9. **Library sheets (`check_sheets`):** For each sheet group (`tpl`, `cmp`, `thm`, `elm`), every sheet's base draft `r00-a` must have a passing build with no `sheet_overflow`, its `meta.library_rev` must equal `catalog.rev`, the `data-sheet-item` marks in `index.html` must match `meta.sheet_items`, and the union of `sheet_items` across sheets in that group must match the non-deprecated items (or themes) in `library.json`.
 
 Warnings / info (exit 0):
 

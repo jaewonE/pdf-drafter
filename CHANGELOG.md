@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.3.0 — 2026-12-19
+
+- **Template sheets show the template at full page size.** A `tpl` sheet is now exactly the page a draft made from that template would be: no 56% scaling, sheet title or item label, and no sheet styles that could change it. Component, element and theme sheets are unchanged.
+- The gallery names the template instead (`T07 · content-2col`): Library tiles, sidebar, sheet heading and viewer title. Gallery data lists each sheet draft's items (`sheet_items`).
+- The draft's theme is set on the template's page element, replacing a `data-theme` written in the example.
+- Page checks now measure templates at their real size, so a template that passed before may show new warnings or errors.
+- Existing workspaces switch over the next time `lib sheet` runs. Sheet IDs, feedback, selections and earlier drafts are kept.
+
 ## 3.2.0 — 2026-12-10
 
 - **Resident UI agent and direct producer communication:**

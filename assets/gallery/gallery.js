@@ -604,7 +604,7 @@
       var fb = p.open_feedback || 0;
       ul.appendChild(h("li", null, [h("button", {
         type: "button", class: "nav-item" + (on ? " on" : ""), "data-page": p.id, "aria-current": on ? "page" : null,
-        title: p.id + (p.title ? " " + p.title : "") + " · " + (p.selected ? t("nav.selected", { id: p.selected }) : t("nav.unselected")) +
+        title: p.id + (inLibrary ? " " + sheetLabel(p) : p.title ? " " + p.title : "") + " · " + (p.selected ? t("nav.selected", { id: p.selected }) : t("nav.unselected")) +
           (fb ? " · " + t("nav.feedback", { n: fb }) : "")
       }, [
         h("span", { class: "nav-line" }, [
@@ -662,7 +662,14 @@
   function orderedSheets() {
     return SHEET_GROUPS.flatMap(function (group) { return sheets().filter(function (p) { return pageGroup(p) === group; }); });
   }
-  function sheetLabel(p) { return t("library." + pageGroup(p)); }
+  // A template sheet shows one template and no label of its own, so the gallery names it.
+  function templateLabel(p, a) {
+    if (pageGroup(p) !== "tpl" || !a) return "";
+    return (a.sheet_items || []).map(function (i) { return i.name ? i.id + " · " + i.name : i.id; }).join(", ");
+  }
+  function sheetLabel(p) {
+    return templateLabel(p, findAttempt(p, "r00-a") || allAttempts(p)[0]) || t("library." + pageGroup(p));
+  }
 
   function renderLibrary(root) {
     root.classList.add("library-view");
@@ -678,6 +685,7 @@
       if (!list.length) return;
       var grid = h("div", { class: "sheet-grid" }, list.map(function (p) {
         var a = findAttempt(p, p.selected || "r00-a") || allAttempts(p)[0];
+        var label = templateLabel(p, a);
         return h("article", { class: "sheet-tile" }, [
           a ? h("button", { class: "sheet-preview", type: "button",
             "aria-label": t("card.open", { page: p.id, id: a.id }),
@@ -685,6 +693,7 @@
             imageBox("thumb", a, p.id, t("card.noImage"))]) : null,
           h("div", { class: "sheet-caption" }, [
             h("b", { class: "mono", text: p.id }),
+            label ? h("span", { class: "sheet-name", text: label }) : null,
             a && revisionDiffers(p, a) ? revisionBadge() : null,
             h("button", { type: "button", class: "small", text: t("library.drafts"),
               onclick: function () { selectPage(p); writeHash(); } })
@@ -1194,7 +1203,9 @@
       var alt = VIEWS.filter(function (v) { return available(a, v); })[0];
       if (alt) view = alt;
     }
-    $("#m-title").textContent = p.id + " · " + a.id + " — " + (a.title || t("card.untitled"));
+    var template = isSheet(p) ? templateLabel(p, a) : "";
+    $("#m-title").textContent = p.id + " · " + a.id + " — " +
+      [template, a.title === template ? "" : a.title || t("card.untitled")].filter(Boolean).join(" — ");
     var r = roundOf(p, a);
     var atts = r ? r.attempts || [] : [];
     var pos = r ? t("viewer.pos", { round: roundLabel(r.round, true), i: atts.indexOf(a) + 1, n: atts.length, j: state.idx + 1, m: state.list.length })

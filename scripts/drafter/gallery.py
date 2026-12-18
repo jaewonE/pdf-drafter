@@ -62,7 +62,7 @@ def failed_checks(build: dict) -> List[dict]:
     return out
 
 
-def attempt_entry(ws: Workspace, st: dict, page: str, aid: str) -> dict:
+def attempt_entry(ws: Workspace, st: dict, page: str, aid: str, item_names: Optional[Dict[str, str]] = None) -> dict:
     pa = parse_attempt(aid)
     adir = ws.attempt_dir(page, aid)
     meta, err = ws.read_meta(page, aid)
@@ -91,6 +91,10 @@ def attempt_entry(ws: Workspace, st: dict, page: str, aid: str) -> dict:
         "feedback": [{"id": f["id"], "text": f.get("text", ""), "at": f.get("at", ""), "status": f.get("status", "open")}
                      for f in st["feedback"] if f.get("page") == page and f.get("attempt") == aid],
     }
+    if item_names is not None:
+        # An item that has left the catalog keeps its ID and has no name.
+        ids = meta.get("sheet_items") if isinstance(meta.get("sheet_items"), list) else []
+        entry["sheet_items"] = [{"id": i, "name": item_names.get(i, "")} for i in ids]
     if ws.library_enabled:
         entry["files"]["standalone"] = _file(ws, adir / "out" / "standalone.html")
     if err:
@@ -105,8 +109,8 @@ def attempt_entry(ws: Workspace, st: dict, page: str, aid: str) -> dict:
     return entry
 
 
-def page_entry(ws: Workspace, st: dict, page: str) -> dict:
-    attempts = [attempt_entry(ws, st, page, a) for a in ws.attempt_ids(page)]
+def page_entry(ws: Workspace, st: dict, page: str, item_names: Optional[Dict[str, str]] = None) -> dict:
+    attempts = [attempt_entry(ws, st, page, a, item_names) for a in ws.attempt_ids(page)]
     by_id = {a["id"]: a for a in attempts}
     for a in attempts:
         p = a.get("parent")
@@ -153,6 +157,8 @@ def build_data(ws: Workspace, mode: str = "static") -> dict:
     from .settings import get_settings
     st = st_mod.load(ws.root)
     catalog = load_catalog(ws) if ws.library_enabled else {}
+    item_names = {item["id"]: item["name"] for item in catalog.get("items", [])}
+    item_names.update((theme, theme) for theme in catalog.get("themes", []))
     decks = []
     for name, d in ws.decks.items():
         out = ws.root / "decks" / name / str(d.get("output") or (name + ".pdf"))
@@ -167,7 +173,7 @@ def build_data(ws: Workspace, mode: str = "static") -> dict:
         "mode": mode,
         "decks": decks,
         "pages": [page_entry(ws, st, p) for p in ws.page_ids(include_excluded=False)],
-        "sheets": [page_entry(ws, st, p) for p in ws.sheet_ids() if p not in ws.exclude],
+        "sheets": [page_entry(ws, st, p, item_names) for p in ws.sheet_ids() if p not in ws.exclude],
         "library": {"rev": catalog["rev"], "themes": list(catalog["themes"]),
                     "default_theme": catalog["default_theme"]} if catalog else None,
         "settings": get_settings(ws, catalog),
