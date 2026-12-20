@@ -152,7 +152,7 @@ def page_entry(ws: Workspace, st: dict, page: str, item_names: Optional[Dict[str
 
 
 def build_data(ws: Workspace, mode: str = "static") -> dict:
-    from .library import load_catalog
+    from .library import effective_default_theme, load_catalog
     from .ref_inputs import list_refs
     from .settings import get_settings
     st = st_mod.load(ws.root)
@@ -175,11 +175,54 @@ def build_data(ws: Workspace, mode: str = "static") -> dict:
         "pages": [page_entry(ws, st, p) for p in ws.page_ids(include_excluded=False)],
         "sheets": [page_entry(ws, st, p, item_names) for p in ws.sheet_ids() if p not in ws.exclude],
         "library": {"rev": catalog["rev"], "themes": list(catalog["themes"]),
-                    "default_theme": catalog["default_theme"]} if catalog else None,
+                    "default_theme": effective_default_theme(ws, catalog)} if catalog else None,
+        "shared": shared_data(ws, catalog),
         "settings": get_settings(ws, catalog),
         "references": [{"name": ref["name"], "format": ref["format"], "status": ref["status"]}
                        for ref in list_refs(ws)],
     }
+
+
+def shared_data(ws: Workspace, catalog: dict) -> Optional[dict]:
+    """The shared-library part of the gallery data (d4.0). None for a local library."""
+    from . import shared
+    from .util import drafter_command
+    if not (ws.is_pinned or ws.is_library):
+        return None
+    out = {"kind": "pinned" if ws.is_pinned else "library", "name": shared.library_name(ws),
+           "release": None, "latest": None, "newer": None, "update_command": None, "previews": [],
+           "usage": [], "usage_items": [], "record_usage": ws.record_usage}
+    if ws.is_pinned:
+        out["release"] = ws.library_source["release"]
+        try:
+            manifest = shared.read_manifest(ws.library_dir)
+        except Exception:  # noqa: BLE001 - a damaged copy shows no previews; `lib check` explains
+            manifest = {}
+        for pv in manifest.get("previews") or []:
+            png = ws.library_dir / str(pv.get("png") or "")
+            if png.is_file():
+                out["previews"].append({"sheet": pv.get("sheet"), "group": pv.get("group"), "title": pv.get("title"),
+                                        "items": pv.get("items") or [], "image": _rel(ws, png)})
+        out["newer"] = shared.newer_release(ws)
+        root = shared.libraries_dir() / out["name"]
+        out["latest"] = shared.latest_release(root) if root.is_dir() else None
+        if out["newer"]:
+            out["update_command"] = "%s --workspace \"%s\" lib update" % (drafter_command(), ws.root.as_posix())
+    else:
+        out["latest"] = shared.latest_release(ws.root)
+        out["editing"] = shared.read_edit_mark(ws)
+        for rec in shared.read_usage(ws.root):
+            d = ws.root / "usage" / rec["id"]
+            if not (d / "page.png").is_file():
+                continue
+            item = dict(rec)
+            item["image"] = _rel(ws, d / "page.png")
+            item["html"] = _file(ws, d / "index.html")
+            out["usage"].append(item)
+        out["usage"].reverse()
+    out["usage_items"] = [{"id": i["id"], "name": i["name"], "kind": i["kind"]} for i in catalog.get("items", [])
+                          if i.get("kind") in ("component", "template")]
+    return out
 
 
 def data_js(data: dict) -> str:

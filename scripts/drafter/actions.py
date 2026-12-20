@@ -23,6 +23,9 @@ def do_select(ws: Workspace, page: str, attempt: str, note: Optional[str]) -> di
         prev = st_mod.select(st, page, attempt, note)
     from .library import library_outdated
     outdated = library_outdated(ws, pages=[page])
+    if ws.is_pinned:
+        from .shared import record_selected_usage
+        warnings += record_selected_usage(ws, page, attempt)
     w = refresh_quiet(ws)
     if w:
         warnings.append(w)

@@ -68,10 +68,15 @@ def theme_for(ws, name=None):
         return None
     catalog = load_catalog(ws)
     if name is None:
-        name = catalog.get("default_theme")
+        name = effective_default_theme(ws, catalog)
     if not isinstance(name, str) or not NAME.fullmatch(name) or name not in catalog["themes"]:
         raise DrafterError("unknown theme %r; choose from %s" % (name, ", ".join(catalog["themes"])))
     return name
+
+
+def effective_default_theme(ws, catalog):
+    """Pinned projects keep their default theme in drafter.json (d4.0); others in library.json."""
+    return ws.library_default_theme or catalog.get("default_theme")
 
 
 def theme_path(ws, catalog, name):
@@ -151,7 +156,10 @@ def generate(ws, catalog):
 
 
 def log_entry(ws, catalog, text):
-    path = ws.library_dir / "UI_LOG.md"
+    path = ws.ui_log_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        write_text_atomic(path, "# UI log\n")
     with path.open("a", encoding="utf-8") as f:
         f.write("\n## %s · rev %s\n%s\n" % (now_iso(), catalog["rev"], text.strip()))
 
@@ -211,6 +219,54 @@ def add_theme(ws, name, source=None):
 
 def _font_names(value):
     return [v.strip().strip("'\"") for v in css.split_top(value, ",") if v.strip()]
+
+
+def check_theme_files(ws, catalog, errors, warnings=None, info=None):
+    """Theme tokens and fonts. Shared by `lib check` in every kind of folder."""
+    root = ws.library_dir
+    fonts = set()
+    for name in catalog["themes"]:
+        try:
+            path = theme_path(ws, catalog, name)
+            theme_rules = list(css.rules(path.read_text(encoding="utf-8")))
+            own = re.compile(r"""\[data-theme\s*=\s*(?:"{0}"|'{0}'|{0})\s*\]$""".format(re.escape(name)))
+            values = {key: value for rule in theme_rules if own.fullmatch(rule.selector.strip())
+                      for key, value in css.declarations(rule.body)}
+            missing = sorted(set(catalog["tokens"]) - {k for k, v in values.items() if v and v != "initial"})
+            if missing:
+                errors.append("theme %s: missing tokens %s" % (name, ", ".join(missing)))
+            local = set()
+            for rule in theme_rules:
+                if rule.selector != "@font-face":
+                    continue
+                props = dict(css.declarations(rule.body))
+                for url in re.findall(r"""url\(\s*['"]?([^)'"]+)""", props.get("src", "")):
+                    if re.match(r"(?i)^(https?:|//|data:)", url):
+                        continue
+                    font = (path.parent / url.strip()).resolve()
+                    if font.is_relative_to(root / "fonts") and font.is_file():
+                        local.update(f.lower() for f in _font_names(props.get("font-family", "")))
+                    else:
+                        errors.append("theme %s: missing library font file %s" % (name, url))
+            for key, value in values.items():
+                if key.startswith("--font-") and not value.startswith("var("):
+                    fonts.update(f for f in _font_names(value)
+                                 if f.lower() not in local | GENERIC_FONTS and f != "initial")
+        except (DrafterError, KeyError, OSError, ValueError) as exc:
+            errors.append("theme %s: %s" % (name, exc))
+    if fonts:
+        found = render.installed_fonts(sorted(fonts))
+        errors.extend("font is neither installed nor in library/fonts: %s" % f for f in sorted(fonts - set(found)))
+        allow_outlines = ws.checks.get("type3_fonts", True) == "allow-outlines"
+        for f in sorted(fonts & set(found)):
+            if allow_outlines:
+                if info is not None:
+                    info.append("font %s is not a local file in library/fonts (allowed by checks.type3_fonts = allow-outlines)" % f)
+            elif warnings is not None:
+                # Installed fonts differ between computers and OSes (DESIGN §14.3).
+                warnings.append("font %s is not a local file in library/fonts: it may look different on another OS; "
+                                "provide a font file in library/fonts/, or accept system fonts: "
+                                "config set checks.type3_fonts allow-outlines" % f)
 
 
 def check_catalog(ws, catalog, warnings=None, info=None):
@@ -277,49 +333,7 @@ def check_catalog(ws, catalog, warnings=None, info=None):
                     errors.append("%s: template example, layout or slots do not match the catalog" % ident)
         except (DrafterError, OSError) as exc:
             errors.append("%s: %s" % (ident, exc))
-    fonts = set()
-    for name in catalog["themes"]:
-        try:
-            path = theme_path(ws, catalog, name)
-            theme_rules = list(css.rules(path.read_text(encoding="utf-8")))
-            own = re.compile(r"""\[data-theme\s*=\s*(?:"{0}"|'{0}'|{0})\s*\]$""".format(re.escape(name)))
-            values = {key: value for rule in theme_rules if own.fullmatch(rule.selector.strip())
-                      for key, value in css.declarations(rule.body)}
-            missing = sorted(set(catalog["tokens"]) - {k for k, v in values.items() if v and v != "initial"})
-            if missing:
-                errors.append("theme %s: missing tokens %s" % (name, ", ".join(missing)))
-            local = set()
-            for rule in theme_rules:
-                if rule.selector != "@font-face":
-                    continue
-                props = dict(css.declarations(rule.body))
-                for url in re.findall(r"""url\(\s*['"]?([^)'"]+)""", props.get("src", "")):
-                    if re.match(r"(?i)^(https?:|//|data:)", url):
-                        continue
-                    font = (path.parent / url.strip()).resolve()
-                    if font.is_relative_to(root / "fonts") and font.is_file():
-                        local.update(f.lower() for f in _font_names(props.get("font-family", "")))
-                    else:
-                        errors.append("theme %s: missing library font file %s" % (name, url))
-            for key, value in values.items():
-                if key.startswith("--font-") and not value.startswith("var("):
-                    fonts.update(f for f in _font_names(value)
-                                 if f.lower() not in local | GENERIC_FONTS and f != "initial")
-        except (DrafterError, KeyError, OSError, ValueError) as exc:
-            errors.append("theme %s: %s" % (name, exc))
-    if fonts:
-        found = render.installed_fonts(sorted(fonts))
-        errors.extend("font is neither installed nor in library/fonts: %s" % f for f in sorted(fonts - set(found)))
-        allow_outlines = ws.checks.get("type3_fonts", True) == "allow-outlines"
-        for f in sorted(fonts & set(found)):
-            if allow_outlines:
-                if info is not None:
-                    info.append("font %s is not a local file in library/fonts (allowed by checks.type3_fonts = allow-outlines)" % f)
-            elif warnings is not None:
-                # Installed fonts differ between computers and OSes (DESIGN §14.3).
-                warnings.append("font %s is not a local file in library/fonts: it may look different on another OS; "
-                                "provide a font file in library/fonts/, or accept system fonts: "
-                                "config set checks.type3_fonts allow-outlines" % f)
+    check_theme_files(ws, catalog, errors, warnings, info)
     if catalog.get("default_theme") not in catalog["themes"]:
         errors.append("default theme is not registered")
     for rel in catalog.get("required_files", []):

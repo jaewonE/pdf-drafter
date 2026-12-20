@@ -275,6 +275,25 @@ def cmd_build(args) -> Result:
     return data, lines, EXIT_CHECK if failed else EXIT_OK
 
 
+def _shared_status(ws, lines: List[str]) -> dict:
+    from . import shared
+    out: dict = {}
+    if ws.is_pinned:
+        src = ws.library_source
+        newer = shared.newer_release(ws)
+        lines.append("shared library %s, release %s%s" % (src["name"], src["release"],
+                                                          ("  (newer release %s: lib update)" % newer) if newer else ""))
+        out["shared_library"] = {"name": src["name"], "release": src["release"], "newer_release": newer}
+    elif ws.is_library:
+        mark = shared.read_edit_mark(ws)
+        latest = shared.latest_release(ws.root)
+        lines.append("shared library %s, latest release %s" % (ws.root.name, latest or "none"))
+        if mark:
+            lines.append("editing: %s since %s (%s)" % (mark.get("by"), mark.get("since"), mark.get("reason") or "no reason"))
+        out["shared_library"] = {"name": ws.root.name, "latest_release": latest, "editing": mark}
+    return out
+
+
 def cmd_status(args) -> Result:
     from .build import read_build
     from .rounds import page_summary
@@ -318,8 +337,11 @@ def cmd_status(args) -> Result:
         lines.extend(outdated_lines(outdated))
         if ws.library_enabled:
             lines.append("open UI requests: %d" % open_requests)
-        return {"title": ws.title, "pages": pages, "sheets": sheets, "unselected": unselected,
-                "open_ui_requests": open_requests, "library_outdated": outdated}, lines, EXIT_OK
+        extra = _shared_status(ws, lines)
+        res = {"title": ws.title, "pages": pages, "sheets": sheets, "unselected": unselected,
+               "open_ui_requests": open_requests, "library_outdated": outdated}
+        res.update(extra)
+        return res, lines, EXIT_OK
     page = args.page
     ws.require_page(page)
     sel = st_mod.selected(st, page)

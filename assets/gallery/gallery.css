@@ -518,3 +518,21 @@ body.stale .band-unsel { opacity: .45; cursor: not-allowed; }
   .settings-producer label { padding-left: 0; }
   .settings-page { padding-inline: 12px; }
 }
+
+/* shared library (d4.0) */
+.shared-head { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.shared-name { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.shared-note { margin: 6px 0 0; }
+.shared-note.new { font-weight: 650; }
+.shared-cmd { display: block; margin-top: 6px; padding: 6px 8px; overflow-wrap: anywhere; background: rgba(127, 127, 127, .12); border-radius: 6px; user-select: all; }
+.usage-section { margin-block: 24px; }
+.usage-note { margin: 0 0 8px; opacity: .75; }
+.usage-bar { margin: 0 0 10px; }
+.usage-caption b { overflow-wrap: anywhere; }
+.lightbox { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; }
+.lightbox-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, .7); }
+.lightbox-panel { position: relative; max-width: min(96vw, 1400px); max-height: 94vh; overflow: auto; background: var(--panel); border-radius: var(--radius); padding: 12px; }
+/* Leave room for the info lines (project, release, template, components) below the image. */
+.lightbox-panel img { display: block; max-width: 100%; max-height: calc(94vh - 190px); width: auto; height: auto; margin: 0 auto; }
+.lightbox-panel .close-btn { position: absolute; top: 8px; right: 8px; }
+.lightbox-info { margin-top: 10px; display: grid; gap: 2px; overflow-wrap: anywhere; }

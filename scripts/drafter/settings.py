@@ -12,7 +12,8 @@ CHOICES = {
     "checks.library": ("warn", "off"),
     "lang": ("en", "ko"),
 }
-KEYS = (*CHOICES, "checks.type3_fonts", "ui_agent", "ui_visual_review", "round_defaults", "library.default_theme")
+KEYS = (*CHOICES, "checks.type3_fonts", "ui_agent", "ui_visual_review", "round_defaults", "library.default_theme",
+        "library.record_usage")
 
 
 def _validate_key(key):
@@ -30,6 +31,10 @@ def cli_value(key, raw):
         if raw == "allow-outlines":
             return "allow-outlines"
         raise DrafterError('checks.type3_fonts must be true, false or "allow-outlines"')
+    if key == "library.record_usage":
+        if raw not in ("true", "false"):
+            raise DrafterError("library.record_usage must be true or false")
+        return raw == "true"
     if key in ("ui_visual_review", "round_defaults"):
         try:
             return json.loads(raw)
@@ -39,7 +44,7 @@ def cli_value(key, raw):
 
 
 def get_settings(ws, catalog=None):
-    from .library import load_catalog
+    from .library import effective_default_theme, load_catalog
     if catalog is None:
         catalog = load_catalog(ws) if ws.library_enabled else {}
     return {
@@ -51,7 +56,8 @@ def get_settings(ws, catalog=None):
         "ui_agent": ws.config.get("ui_agent", ""),
         "ui_visual_review": ws.config.get("ui_visual_review", False),
         "round_defaults": ws.round_defaults,
-        "library.default_theme": catalog.get("default_theme"),
+        "library.default_theme": effective_default_theme(ws, catalog) if catalog else None,
+        "library.record_usage": ws.record_usage,
     }
 
 
@@ -86,8 +92,15 @@ def set_settings(ws, changes):
                 catalog = load_catalog(ws)
                 if not isinstance(value, str) or value not in catalog["themes"]:
                     raise DrafterError("unknown theme %r; choose from %s" % (value, ", ".join(catalog["themes"])))
-                catalog["default_theme"] = value
-                updated_catalog = catalog
+                if ws.is_pinned:  # the copy is read-only: the project keeps its own choice
+                    ws.config.setdefault("library", {})["default_theme"] = value
+                else:
+                    catalog["default_theme"] = value
+                    updated_catalog = catalog
+            elif key == "library.record_usage":
+                if type(value) is not bool:
+                    raise DrafterError("library.record_usage must be true or false")
+                ws.config.setdefault("library", {})["record_usage"] = value
             elif key == "checks.library":
                 ws.config.setdefault("checks", {})["library"] = value
             elif key == "checks.type3_fonts":

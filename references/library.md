@@ -4,6 +4,8 @@ A workspace can keep a **design library**: the one place where its visual style 
 
 Command prefix below: `drafter` = `python3 "<skill>/scripts/drafter.py"` (Windows: `py -3 "<skill>/scripts/drafter.py"`).
 
+A library is either **local** (it lives in one workspace; sections 1–10 describe it) or **shared** (one original on this computer, used by several projects through pinned copies). Sections 1–10 hold for both; §11 says what is different for a shared one.
+
 ## 1. Layers
 
 | Layer | What it is | Example (a blue business deck) | Shown to the user |
@@ -302,3 +304,56 @@ Runs on non-sheet page drafts when `library.enabled` is true and `checks.library
 | `literal-font` | `font-family`, `font` or `--font-*` in `page.css`, `<style>` or inline `style` uses a non-token value |
 | `literal-font-size` | `font-size` or `--size-*` in `page.css`, `<style>` or inline `style` uses a literal size or `0` outside tokens |
 | `invalid-css` | A CSS block in `page.css` or `<style>` cannot be parsed |
+
+## 11. Shared libraries
+
+One original, many projects. Each project works with a copy of one release, so a change made for one project never alters another project's pages until that project updates.
+
+```
+~/.pdf-drafter/libraries/<name>/     # PDF_DRAFTER_HOME changes the location; never inside the skill folder
+├── drafter.json                     # "kind": "library", page size
+├── references/
+├── library/                         # the original, laid out as in §2
+├── releases/<rev>/                  # finished versions; never edited
+└── usage/                           # past pages that used the library, saved as examples
+
+<project>/
+├── drafter.json                     # "library": {"enabled": true, "source": {"name": "navy", "release": "<rev>"}}
+├── library/                         # copy of that release; nobody edits it
+└── ui-requests/                     # this project's UI requests, answers and UI_LOG.md
+```
+
+### Choosing local or shared
+
+- **Shared:** the style will be used again (a company template, a series of decks). One library has one page size and one token list. Differently styled libraries stay separate; items are not mixed between libraries.
+- **Local:** a one-off design, or work whose template must not be reused elsewhere.
+
+### Getting one
+
+| Situation | Do |
+|---|---|
+| A shared library fits | `drafter lib use <name>` in the project |
+| Build a new shared one | `drafter lib create <name> --size …`, add references there (`ref add`, `ref prep`), give the UI agent `lib prompt session` + `init` **run with `--workspace <library>`**, name the project whose briefs it should read; after its first release, run `lib use <name>` in the project and give the same UI agent the project's own `lib prompt session`, so it knows both folders |
+| A project already has a good local library | `drafter lib adopt <name> --from <project>` copies it and makes the first release. The project is not changed; run `lib use <name>` there to switch it (its old `library/` is moved to `.drafter/library-backup/`) |
+
+### Changing it
+
+- Edits happen only in the original: `lib snapshot` → change → `lib sheet` → `lib check` → `lib release`. One session edits at a time: `lib snapshot --by <who>` marks the library as being edited and `lib release` clears the mark. `--take-over` continues an edit that another session abandoned; only the orchestrator decides that, after checking that the session is gone.
+- `rev` changes when an edit **starts**. A release is the finished, checked state of that `rev`, and a page's `meta.library_rev` names the release it was built with.
+- A UI request in a project adds to the original directly (then `lib update` in the project). One-off designs are an `exception`, not an item.
+- Items, examples, principles and precedents must stay general: no project names, product names or real copy.
+
+### Updating a project
+
+- `drafter lib update` is always deliberate. It prints added, changed and removed items and the selected pages that now differ. Nothing is rebuilt. Before `deck build`, the usual question applies (§7): rebuild them or keep their look.
+- While a round is running, an update that only adds is applied at once; one that changes or removes items is refused. `--allow-changes` is for the case where the user agreed.
+- `lib update --to <release>` also goes back to an earlier release.
+- `lib check` in a project verifies that the copy is untouched. If it is not, restore it with `lib use <name> --release <rev>`; a wanted change belongs in the original.
+
+### Usage examples
+
+Selecting a page in a project records it once in the library's `usage/`: project, page, attempt, title, release, theme, template, components, plus the page image and HTML of that moment. The purpose is to see later what real pages made with this library look like (`drafter lib usage [--item C36]`, or the library's gallery).
+
+- **It is a record, not tracking.** Unselecting, editing, moving or deleting the project changes nothing here. "Recorded" means "was used once", never "is in use now".
+- Producers and the UI agent may study examples for structure. Never copy their text, numbers or images into other work.
+- The examples contain the project's real content. They are never part of a release. For confidential work turn recording off (`drafter config set library.record_usage false`); `drafter lib usage remove <id>` deletes one.

@@ -8,9 +8,9 @@ import time
 from typing import List, Optional, Tuple
 
 from . import roster
-from .brief import render_template
+from .brief import render_template, render_text
 from .ids import parse_attempt
-from .library import load_catalog, log_entry
+from .library import effective_default_theme, load_catalog, log_entry
 from .util import (ASSETS, DRAFTER_PY, EXIT_TIMEOUT, EXIT_USAGE, SKILL_ROOT, DrafterError,
                    file_lock, now_iso, read_json, write_json_atomic, write_text_atomic)
 
@@ -34,7 +34,7 @@ def normalize_request_id(raw) -> str:
 
 def _path(ws, request) -> Path:
     canonical = normalize_request_id(request)
-    return ws.library_dir / "requests" / (canonical + ".md")
+    return ws.requests_dir / (canonical + ".md")
 
 
 def _record(path: Path) -> Tuple[str, dict]:
@@ -52,7 +52,7 @@ def _record_line(data: dict) -> str:
 
 
 def _request_files(ws) -> List[Path]:
-    folder = ws.library_dir / "requests"
+    folder = ws.requests_dir
     if not folder.is_dir():
         return []
     files = [p for p in folder.glob("*.md") if REQUEST_ID.fullmatch(p.stem)]
@@ -143,8 +143,8 @@ def request_ui(ws, page: str, attempt: str, reason: str, reply_to: Optional[str]
         warnings = (build.get("checks", {}).get("library") or {}).get("items", [])
         if not warnings:
             raise DrafterError("build this attempt first; it has no library warnings to submit")
-        folder = ws.library_dir / "requests"
-        folder.mkdir(exist_ok=True)
+        folder = ws.requests_dir
+        folder.mkdir(parents=True, exist_ok=True)
         number = 1 + max((int(p.stem) for p in folder.glob("*.md") if REQUEST_ID.fullmatch(p.stem)), default=0)
         request = "%04d" % number
         data = {"page": page, "attempt": attempt, "warnings": warnings}
@@ -249,7 +249,9 @@ def read_log(ws, since_last: bool = False, reader: str = "orchestrator") -> str:
     if reader not in LOG_READERS:
         raise DrafterError("unknown log reader %r; choose from %s" % (reader, ", ".join(LOG_READERS)), EXIT_USAGE)
     load_catalog(ws)
-    path = ws.library_dir / "UI_LOG.md"
+    path = ws.ui_log_path
+    if not path.is_file():
+        return ""
     if not since_last:
         return path.read_text(encoding="utf-8")
     # Keep the existing cursor filename for orchestrator (backward compatible).
@@ -290,7 +292,7 @@ def round_closed(ws) -> dict:
             _, rec = _record(p)
             if rec.get("answer"):
                 closed_answered.append(p.stem)
-        log_path = ws.library_dir / "UI_LOG.md"
+        log_path = ws.ui_log_path
         log_offset = log_path.stat().st_size if log_path.is_file() else 0
         state = _load_ui_state(ws)
         state["last_round_end"] = {
@@ -327,7 +329,7 @@ def _round_end_summary(ws, catalog: dict) -> dict:
             if rec.get("page") and rec["page"] not in req_pages:
                 req_pages.append(rec["page"])
 
-    log_path = ws.library_dir / "UI_LOG.md"
+    log_path = ws.ui_log_path
     log_bytes = log_path.read_bytes() if log_path.is_file() else b""
     if log_offset < 0 or log_offset > len(log_bytes):
         log_offset = 0
@@ -377,19 +379,47 @@ def _check_out_path(ws, out: Optional[str]) -> Optional[Path]:
     return target
 
 
+def _shared_block(ws, values: dict) -> str:
+    """`{{shared_block}}` of ui-common.md: empty for a local library (DESIGN §18)."""
+    if not (ws.is_pinned or ws.is_library):
+        return ""
+    from . import shared
+    name = shared.library_name(ws)
+    root = shared.library_root(name) if ws.is_pinned else ws.root
+    latest = shared.latest_release(root) if root.is_dir() else None
+    extra = {"library_name": name, "library_workspace": root,
+             "pinned_release": ws.library_source["release"] if ws.is_pinned else "none",
+             "latest_release": latest or "none",
+             "editor": ws.root.as_posix() if ws.is_pinned else "direct",
+             "project": ws.root, "project_log": ws.ui_log_path}
+    path = ASSETS / "prompts" / ("ui-shared-project.md" if ws.is_pinned else "ui-shared-library.md")
+    return render_template(path, dict(values, **extra)).strip("\n")
+
+
 def agent_prompt(ws, task: str, args: List[str], with_common: bool = False, out: Optional[str] = None) -> dict:
     """Render a UI agent prompt. Returns {prompt, nothing_to_do?, note?, out?}."""
     from .ref_inputs import list_refs
     from .sheets import round_active
     out_path = _check_out_path(ws, out)
     catalog = load_catalog(ws)
+    origin = ws.library_dir
+    copy_catalog = catalog  # this project's own copy: round-end compares against it
+    if ws.is_pinned:  # library/ prompts speak about the original (DESIGN §18)
+        from . import shared
+        origin_ws = shared.library_root(ws.library_source["name"])
+        if (origin_ws / "library" / "library.json").is_file():
+            origin = origin_ws / "library"
+            try:
+                catalog = read_json(origin / "library.json")
+            except (OSError, ValueError):
+                pass
     visual = ws.config.get("ui_visual_review", False)
     values = {
         "workspace": ws.root,
-        "library_dir": ws.library_dir,
+        "library_dir": origin,
         "library_rev": catalog["rev"],
         "themes": ", ".join(catalog["themes"]),
-        "default_theme": catalog["default_theme"],
+        "default_theme": effective_default_theme(ws, copy_catalog) if ws.is_pinned else catalog["default_theme"],
         "width": ws.width,
         "height": ws.height,
         "drafter_py": DRAFTER_PY,
@@ -399,6 +429,7 @@ def agent_prompt(ws, task: str, args: List[str], with_common: bool = False, out:
         "visual_step": ("3. Compare the round's draft PNGs with the library sheets and record visual "
                         "inconsistencies in UI_LOG.md." if visual else ""),
     }
+    values["shared_block"] = _shared_block(ws, values)
     note = None
     if task == "session":
         values["contact_hint"] = roster.contact_hint(ws)
@@ -432,7 +463,7 @@ def agent_prompt(ws, task: str, args: List[str], with_common: bool = False, out:
     elif task == "round-end":
         if args:
             note = "page argument %r is ignored; round-end now covers all pages since the last round close" % args[0]
-        summary = _round_end_summary(ws, catalog)
+        summary = _round_end_summary(ws, copy_catalog)
         if summary["nothing_to_do"]:
             res = {"prompt": "", "nothing_to_do": True, "message": NOTHING_TO_DO_MSG}
             if note:
@@ -448,7 +479,10 @@ def agent_prompt(ws, task: str, args: List[str], with_common: bool = False, out:
     prompts = ASSETS / "prompts"
     body = render_template(prompts / ("ui-" + task + ".md"), values)
     if task == "session" or with_common:
-        text = render_template(prompts / "ui-common.md", values) + "\n" + body
+        common = (prompts / "ui-common.md").read_text(encoding="utf-8")
+        if not values["shared_block"]:  # no empty line where the block would have been
+            common = re.sub(r"^[ \t]*\{\{shared_block\}\}[ \t]*\n", "", common, flags=re.M)
+        text = render_text(common, values) + "\n" + body
     else:
         text = body
     res = {"prompt": text}

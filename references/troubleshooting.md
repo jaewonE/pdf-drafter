@@ -34,3 +34,12 @@ Commands below: `drafter` = `python3 "<skill>/scripts/drafter.py"` (Windows: `py
 | Export shows "Downloaded by the browser" | No save dialog on this system, or it failed | The file is in the browser's download folder |
 | Gallery buttons only copy text | Gallery opened as a file (read-only mode) | Paste the copied line to the agent, or run `serve --open` for live buttons |
 | `round new` says the slot exists | Another session added attempts | It picks the next free slot automatically; check `status` |
+
+## Shared libraries
+
+- **`lib check` says library/… changed, missing or not in the release.** The read-only copy was edited. Restore it with `lib use <name> --release <rev>` (the release in `drafter.json`). A wanted change belongs in the original: run the command with `--workspace "<library folder>"`.
+- **"this library is being edited by …".** Another session holds the edit mark (`.drafter/edit.json` in the library folder). Wait for its `lib release`. Use `--take-over` only after checking that session is gone.
+- **`lib release`: "already exists with different content".** The library was changed after its rev was released. Run `lib snapshot --reason "…"` first (it starts a new rev), then `lib sheet`, `lib check`, `lib release`.
+- **`lib update` refuses during a round.** The new release also changes or removes existing items. Ask the user; `--allow-changes` applies it.
+- **"shared library … not found on this computer".** `lib use` and `lib update` need the library under `$PDF_DRAFTER_HOME/libraries/`. Building, `lib check`, gallery and export of a pinned project work without it.
+- **A usage example was not recorded.** It needs a successful build with a `library_rev` that belongs to that library, and the library folder on this computer. The selection itself is never blocked.

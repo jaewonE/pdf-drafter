@@ -4,6 +4,7 @@ Workspace: {{workspace}}
 Library: {{library_dir}}   Current rev: {{library_rev}}   Themes: {{themes}} (default: {{default_theme}})
 Page size: {{width}} x {{height}} CSS px
 Commands: {{python}} "{{drafter_py}}" <command>   (below: `drafter`)
+{{shared_block}}
 
 The files are your memory; your conversation is only a cache. Before your first task, read:
 - {{skill_root}}/references/library.md  (layers, files, verdicts, change rules, messages)

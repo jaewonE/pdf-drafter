@@ -1,6 +1,7 @@
 """Test helpers: temporary workspaces and a CLI runner (subprocess, --json)."""
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import shutil
@@ -10,6 +11,12 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import List, Optional, Tuple
+
+# d4.0: no test may touch the real ~/.pdf-drafter. Every process (and subprocess) started by the
+# tests inherits this throw-away home; tests that need their own set PDF_DRAFTER_HOME again.
+_TEST_HOME = tempfile.mkdtemp(prefix="drafter-home-")
+os.environ["PDF_DRAFTER_HOME"] = _TEST_HOME
+atexit.register(shutil.rmtree, _TEST_HOME, ignore_errors=True)
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPTS = REPO / "scripts"

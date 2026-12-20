@@ -1,7 +1,9 @@
 """CLI adapters for references, settings, roster and the design library."""
 from __future__ import annotations
 
-from . import library, ref_inputs, roster, settings, sheets, ui_requests
+from pathlib import Path
+
+from . import library, ref_inputs, roster, settings, shared, sheets, ui_requests
 from .gallery import refresh_quiet
 from .util import DrafterError, dumps
 from .workspace import Workspace
@@ -73,15 +75,113 @@ def reference_command(args):
         for r in refs] or ["no references"], 0
 
 
-def library_command(args):
-    ws = _ws(args)
+def _mark_lines(mark):
+    return ["editing: %s since %s (%s)" % (mark.get("by"), mark.get("since"), mark.get("reason") or "no reason")]
+
+
+def shared_command(args):
+    """lib list | create | adopt: they do not need to run inside a working folder."""
     cmd = args.action
+    if cmd == "list":
+        r = shared.list_libraries()
+        lines = []
+        for lib in r["libraries"]:
+            size = lib["size"] or {}
+            kinds = ", ".join("%d %s" % (n, k) for k, n in sorted(lib["counts"].items())) or "empty"
+            lines.append("%-16s %sx%s  latest %s (%d releases)  themes: %s  [%s]%s" % (
+                lib["name"], size.get("width"), size.get("height"), lib["latest"] or "none", lib["releases"],
+                ", ".join(lib["themes"]) or "-", kinds,
+                "  EDITING by %s since %s" % (lib["editing"].get("by"), lib["editing"].get("since"))
+                if lib["editing"] else ""))
+        lines += ["warning: " + w for w in r["warnings"]]
+        return r, lines or ["no shared libraries"], 0
+    if cmd == "create":
+        r = shared.create_library(args.name, args.size, args.title, args.lang, args.theme)
+        return r, ["created shared library %s (%dx%d px): %s" % (r["name"], r["size"]["width"], r["size"]["height"],
+                                                                  r["path"]),
+                   "next: add references and let the UI agent build it (lib prompt session / init with "
+                   "--workspace \"%s\"), then `lib release`" % Path(r["path"]).as_posix()], 0
+    start = Path(args.source).expanduser() if args.source else (
+        Path(args.workspace).expanduser() if args.workspace else None)
+    source = Workspace.load(start)
+    r = shared.adopt_library(args.name, source)
+    lines = ["adopted %s as shared library %s: %s" % (source.root.name, r["name"], r["path"])]
+    if r["released"]:
+        lines.append("first release: %s" % r["released"])
+    else:
+        lines.append("library check failed; the library was kept. Fix it there, then run `lib release`:")
+        lines += ["  " + e for e in r["errors"]]
+    lines += ["warning: " + w for w in r["warnings"]]
+    return r, lines, 1 if r["errors"] else 0
+
+
+def usage_command(args, ws):
+    vals = args.usage_args
+    sub = vals[0] if vals and vals[0] in ("add", "remove") else None
+    if sub == "remove":
+        if len(vals) != 2:
+            raise DrafterError("lib usage remove <number>")
+        r = shared.remove_usage(ws, vals[1])
+        return r, ["removed usage example #%s" % r["removed"]], 0
+    if sub == "add":
+        r = shared.usage_add(ws, vals[1:], args.selected)
+        lines = ["recorded %d usage example(s)" % r["recorded"]]
+        lines += ["  #%s %s/%s %s" % (x["id"], x["page"], x["attempt"], "" if x["recorded"] else "(already recorded)")
+                  for x in r["results"]]
+        lines += ["  warn: " + w for w in r["warnings"]]
+        return r, lines, 0
+    if vals:
+        raise DrafterError("lib usage takes `add`, `remove` or nothing (got %r)" % vals[0])
+    recs = shared.usage_query(ws, args.item, args.project)
+    lines = ["#%s  %s  %s %s %s  \"%s\"  release %s  template %s  [%s]" % (
+        r["id"], (r.get("at") or "")[:10], r.get("project"), r.get("page"), r.get("attempt"), r.get("title"),
+        r.get("release"), r.get("template") or "-", ", ".join(r.get("components") or []))
+        for r in recs]
+    return {"usage": recs}, lines or ["no usage examples"], 0
+
+
+def library_command(args):
+    cmd = args.action
+    if cmd in ("list", "create", "adopt"):
+        return shared_command(args)
+    ws = _ws(args)
+    if cmd == "usage":
+        return usage_command(args, ws)
+    if cmd == "release":
+        r = shared.release_library(ws, args.note or "", args.by, args.take_over)
+        lines = [r["note"] if not r["created"] else
+                 "released %s (%d files, %d previews)%s" % (r["release"], r["files"], r["previews"],
+                                                            (": " + r["note"]) if r["note"] else "")]
+        lines += ["warning: " + w for w in r["warnings"]]
+        return r, lines, 0
+    if cmd == "use":
+        r = shared.use_library(ws, args.name, args.release)
+        refresh_quiet(ws)
+        lines = ["%s now uses shared library %s, release %s (default theme %s)" % (
+            ws.root.name, r["name"], r["release"], r["default_theme"])]
+        if r["backup"]:
+            lines.append("  old local library moved to %s" % r["backup"])
+        lines += ["  selected %s %s was built with %s; not rebuilt" % (p["page"], p["attempt"],
+                                                                        p.get("library_rev") or "no recorded release")
+                  for p in r["differing_pages"]]
+        lines += ["  warn: " + w for w in r["warnings"]]
+        return r, lines, 0
+    if cmd == "update":
+        r = shared.update_library(ws, args.to, args.allow_changes)
+        if r.get("changed"):
+            refresh_quiet(ws)
+        return r, shared.update_lines(r), 0
+    if cmd in ("init", "snapshot", "sheet", "apply"):
+        ws.refuse_pinned("lib " + cmd)
+    if cmd == "prompt" and args.task in ("init", "apply"):
+        ws.refuse_pinned("lib prompt " + args.task)
     if cmd == "init":
         catalog = library.init_library(ws, args.theme)
         refresh_quiet(ws)
         return {"catalog": catalog}, ["library enabled; default theme: " + catalog["default_theme"]], 0
     if cmd == "snapshot":
-        data = library.snapshot(ws, args.reason)
+        with shared.edit_guard(ws, args.by, args.take_over, args.reason):
+            data = library.snapshot(ws, args.reason)
         refresh_quiet(ws)
         return data, ["snapshot: " + data["snapshot"], "library rev: " + data["rev"]], 0
     if cmd == "log":
@@ -146,7 +246,8 @@ def library_command(args):
         lines = [line for result in data["sheets"].values() for line in summary_lines(result)]
         return data, lines + data["warnings"], 0 if data["ok"] else 1
     if cmd == "apply":
-        data = sheets.apply_patch(ws, args.sheet, args.attempt)
+        with shared.edit_guard(ws, args.by, args.take_over, "apply %s/%s" % (args.sheet, args.attempt)):
+            data = sheets.apply_patch(ws, args.sheet, args.attempt)
         lines = ["library rev: " + data["rev"]]
         lines.extend("updated: " + name for name in data["updated"])
         lines.extend("skipped: " + why for why in data["skipped"])
@@ -155,9 +256,12 @@ def library_command(args):
     catalog = library.load_catalog(ws)
     warnings = []
     info = []
-    errors = library.check_catalog(ws, catalog, warnings, info)
-    if not errors:
-        library.generate(ws, catalog)
+    if ws.is_pinned:
+        errors, warnings, info = shared.check_pinned(ws)
+    else:
+        errors = library.check_catalog(ws, catalog, warnings, info)
+        if not errors:
+            library.generate(ws, catalog)
     lines = errors or ["library check passed"]
     return ({"errors": errors, "warnings": warnings, "info": info},
             lines + ["warning: " + w for w in warnings] + ["info: " + i for i in info],
@@ -167,19 +271,28 @@ def library_command(args):
 def theme_command(args):
     ws = _ws(args)
     if args.action == "add":
-        catalog = library.add_theme(ws, args.name, args.source)
+        ws.refuse_pinned("theme add")
+        with shared.edit_guard(ws, args.by, args.take_over, "Add theme %s" % args.name):
+            catalog = library.add_theme(ws, args.name, args.source)
         lines = ["added theme %s · rev %s" % (args.name, catalog["rev"])]
     elif args.action == "default":
         settings.set_settings(ws, {"library.default_theme": args.name})
         catalog = library.load_catalog(ws)
-        lines = ["default theme: " + catalog["default_theme"]]
+        lines = ["default theme: " + library.effective_default_theme(ws, catalog)]
     else:
         catalog = library.load_catalog(ws)
-        lines = ["%s%s" % (t, " (default)" if t == catalog["default_theme"] else "") for t in catalog["themes"]]
+        default = library.effective_default_theme(ws, catalog)
+        lines = ["%s%s" % (t, " (default)" if t == default else "") for t in catalog["themes"]]
     if args.action != "list":
         refresh_quiet(ws)
-    return {"themes": catalog["themes"], "default_theme": catalog["default_theme"],
+    return {"themes": catalog["themes"], "default_theme": library.effective_default_theme(ws, catalog),
             "rev": catalog["rev"]}, lines, 0
+
+
+def _edit_args(p):
+    p.add_argument("--by", default="direct", help="who is editing (edit mark of a shared library folder)")
+    p.add_argument("--take-over", dest="take_over", action="store_true",
+                   help="continue an edit another session abandoned")
 
 
 def register(sub):
@@ -220,12 +333,15 @@ def register(sub):
     lib = sub.add_parser("lib", help="manage the design library, sheets and UI requests")
     cmds = lib.add_subparsers(dest="action", required=True)
     cmds.add_parser("init").add_argument("--theme")
-    cmds.add_parser("snapshot").add_argument("--reason", required=True)
+    p = cmds.add_parser("snapshot")
+    p.add_argument("--reason", required=True)
+    _edit_args(p)
     cmds.add_parser("sheet").add_argument("sheet", nargs="?")
     cmds.add_parser("check")
     p = cmds.add_parser("apply")
     p.add_argument("sheet")
     p.add_argument("attempt")
+    _edit_args(p)
     p = cmds.add_parser("request")
     p.add_argument("page")
     p.add_argument("attempt")
@@ -250,6 +366,32 @@ def register(sub):
     p.add_argument("values", nargs="*")
     p.add_argument("--with-common", action="store_true", help="prepend ui-common.md to the task prompt")
     p.add_argument("--out", help="write the prompt to this file (must not be inside library/)")
+    cmds.add_parser("list", help="shared libraries on this computer")
+    p = cmds.add_parser("create", help="create an empty shared library working folder")
+    p.add_argument("name")
+    p.add_argument("--size", required=True, help="16:9 | a4 | a4-landscape | letter | WxH (CSS px)")
+    p.add_argument("--title")
+    p.add_argument("--lang", default="en", choices=["en", "ko"])
+    p.add_argument("--theme", help="name of the first theme (default: the library name)")
+    p = cmds.add_parser("adopt", help="copy a project's local library into the shared home and release it")
+    p.add_argument("name")
+    p.add_argument("--from", dest="source", help="the project's working folder (default: the current one)")
+    p = cmds.add_parser("release", help="library folder: check, then publish the current rev")
+    p.add_argument("--note", default="")
+    p.add_argument("--by", default="direct")
+    p.add_argument("--take-over", dest="take_over", action="store_true")
+    p = cmds.add_parser("use", help="project: pin a copy of a shared library release")
+    p.add_argument("name")
+    p.add_argument("--release")
+    p = cmds.add_parser("update", help="pinned project: move to a newer (or given) release")
+    p.add_argument("--to", metavar="RELEASE")
+    p.add_argument("--allow-changes", dest="allow_changes", action="store_true")
+    p = cmds.add_parser("usage", help="usage examples: [--item ID|name] [--project text] | add <page>… | "
+                                      "add --selected | remove <number>")
+    p.add_argument("usage_args", nargs="*")
+    p.add_argument("--item")
+    p.add_argument("--project")
+    p.add_argument("--selected", action="store_true")
     lib.set_defaults(fn=library_command)
 
     theme = sub.add_parser("theme", help="add, list or select the default theme")
@@ -257,6 +399,7 @@ def register(sub):
     p = cmds.add_parser("add")
     p.add_argument("name")
     p.add_argument("--from", dest="source")
+    _edit_args(p)
     cmds.add_parser("list")
     cmds.add_parser("default").add_argument("name")
     theme.set_defaults(fn=theme_command)

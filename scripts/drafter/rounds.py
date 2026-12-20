@@ -66,6 +66,7 @@ def init_workspace(target: Path, size: str, title: Optional[str], lang: str) -> 
 # ---------- pages ----------
 
 def page_add(ws: Workspace, page: str, title: str) -> dict:
+    ws.refuse_library_pages("page add")
     if not is_page_id(page):
         raise DrafterError("invalid page ID %r: lowercase letters + two digits, e.g. s01 or p09" % page)
     with ws.edit_config():
@@ -234,11 +235,19 @@ def _update_defaults(ws, slots, producers, clear):
     return rd
 
 
+def _round_guard(ws: Workspace, page: str) -> None:
+    if ws.is_pinned and page_group(page) in SHEET_PREFIXES and not (ws.pages_dir / page).is_dir():
+        ws.refuse_pinned("round new for library sheet %s" % page)
+    if ws.is_library and not ws.is_sheet(page):
+        ws.refuse_library_pages("round new %s" % page)
+
+
 def round_new(ws: Workspace, page: str, slots: Optional[int], parent: Optional[str], refs: List[str],
               round_no: Optional[int] = None, producers: Optional[Dict[str, str]] = None,
               theme=None, targets=None, resolve: bool = True) -> dict:
     from .library import theme_for
     from .sheets import BASE, targets_for
+    _round_guard(ws, page)
     ws.require_page(page)
     theme = theme_for(ws, theme)
     sheet = ws.is_sheet(page)
@@ -349,6 +358,7 @@ def round_variant(ws: Workspace, page: str, variant: str, source: str,
                   resolve: bool = True) -> dict:
     from .library import theme_for
     from .sheets import targets_for
+    _round_guard(ws, page)
     ws.require_page(page)
     if not VARIANT_RE.fullmatch(variant or ""):
         raise DrafterError("variant name must be lowercase letters/digits or kebab-case, e.g. theme-red")

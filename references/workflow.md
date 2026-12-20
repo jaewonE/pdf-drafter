@@ -23,7 +23,7 @@ Command prefix below: `drafter` = `python3 "<skill>/scripts/drafter.py"` (Window
       - *file*: open `_gallery/index.html` directly. Read-only: those buttons only copy a sentence to paste to you. No background process.
       Save: set `"gallery_mode": "live"` or `"file"` in `drafter.json`.
    2. **Round setup:** first run `drafter agents`. It lists only CLIs found on PATH (claude = Anthropic Claude Code, codex = OpenAI Codex, agy = Google Antigravity) with their model families (no version numbers) and login state, plus a suggested mix. Offer only installed, logged-in agents (mark "login unknown" when it cannot be checked), prefer different providers across slots, and copy the printed labels: provider + model family + CLI, e.g. `Anthropic Claude Sonnet (claude)`, `OpenAI GPT Sol (codex)`, `Google Gemini Hydrogen (agy)`. Never offer a bare provider ("Claude", "Codex"), "default model", "current model" or a version the user did not ask for. Say that a family runs on **its latest version with reasoning effort medium** unless the user names a version or effort. Ask for drafts per round and the producer of each slot. Save the user's answer, not the suggestion: `drafter defaults --slots 3 --producer a="…" --producer b="…" …` (labels as printed; add a version or `effort high` only when the user said so).
-   3. **Style references:** "Do you have a template or references whose style this work should follow (images, PDFs, HTML, PowerPoint/Keynote, or anything else)?" Either way the workspace uses a design library (`drafter lib init`).
+   3. **Style references:** First run `drafter lib list`. If shared libraries with this page size exist, ask: "Use an existing library (`navy`, `retail`, …), or make a new style?" An existing one → `drafter lib use <name>`; the library is ready, skip the rest of this question and the library build in step 8. Otherwise ask: "Do you have a template or references whose style this work should follow (images, PDFs, HTML, PowerPoint/Keynote, or anything else)?" and "Should this style be shared with later projects, or stay in this one?" Either way the workspace uses a design library ([library.md](library.md) §11 for shared, `drafter lib init` for local).
       - Yes → `drafter ref add <files…> [--name …]`, `drafter ref prep`, then analysis and integration ([references.md](references.md)). Formats other than the four prepared ones are analyzed by the agents directly.
       - No → the UI agent builds a minimal library from the briefs before round 1 (step 8).
    4. **UI agent:** which agent keeps the library consistent (use the `drafter agents` options, same wording as question 2, latest version and effort medium by default). Save: `drafter config set ui_agent "…"`.
@@ -31,7 +31,7 @@ Command prefix below: `drafter` = `python3 "<skill>/scripts/drafter.py"` (Window
    - Any answer outside the offered options (another model, a version, a theme color, a font, a mode) is saved as the user said it.
    - Style wishes from the setup (theme color, font, light/dark, …) go into the UI agent's `lib prompt init` task as fixed requirements. After the library is built, run `drafter theme list`; if the default theme does not match the wish, set it with `drafter theme default <name>` (or ask the UI agent to add the theme first).
    - Run `drafter config get` and show the saved values in your setup summary: gallery mode, drafts per round, the producer of each slot, UI agent and default theme. Fix any mismatch before the first round.
-8. Build the library (right after setup when references were given; after the briefs exist when not). Start **one** UI agent and keep it for the whole session (rule 1 of SKILL.md):
+8. Build the library (right after setup when references were given; after the briefs exist when not). With an existing shared library there is nothing to build: start the UI agent with `drafter lib prompt session` only, run in the project, so it can answer requests. For a new shared library, follow [library.md](library.md) §11 "Getting one". Start **one** UI agent and keep it for the whole session (rule 1 of SKILL.md):
    - Its first message is `drafter lib prompt session` (standing instructions: how it receives tasks) followed by the task `drafter lib prompt init`. Pass the printed text directly; do not save prompts as files in `library/` (if your host needs a file, write it under `.drafter/prompts/`).
    - If the host gives agents addresses, register it: `drafter roster set ui <address> --contact "<command that messages it, with {address} and {message}>"` (Herdr example: `--contact 'hc send {address} "{message}"'`). Do it before the first round, so slot prompts carry the contact.
    - Later tasks are one-line messages to the same agent: `UI request #N`, `round end`, `apply cmp01 r02-b`. The agent runs the matching `drafter lib prompt …` itself.
@@ -70,7 +70,8 @@ Write `pages/<id>/BRIEF.md` following [brief-format.md](brief-format.md). Put co
 5. UI requests run between the producer and the UI agent ([library.md](library.md) §6). You are involved only when:
    - no UI agent address is registered: relay the request number as a one-line message (`UI request #N`); do not judge it and do not write prompt files;
    - a producer reports "UI request #N unanswered" (`lib wait` timed out): check the UI agent; if it is gone or stuck, replace it (step 8 of §1) and send it `UI request #N`;
-   - the UI agent reports "Needs from user": ask the user, then pass the answer back to the UI agent.
+   - the UI agent reports "Needs from user": ask the user, then pass the answer back to the UI agent;
+   - with a shared library: the UI agent reports that `lib update` was refused because existing items changed (ask the user whether to take the changes now, `--allow-changes`, or after the round), or that another session is editing the library (check whether that session still runs; only if it is gone, tell the UI agent to use `--take-over`).
    Producers that wait for an answer are still working: do not close them.
 6. When producers finish: `drafter status <page>`.
    - Every attempt: `build` ok, `REPORT.md` present, `meta.json` title/summary/producer filled.
@@ -98,9 +99,12 @@ The user may ask to change library items, in chat or as gallery feedback on a sh
 3. When the user selects a sheet draft, send the UI agent `apply <sheet> <attempt>` (it runs `drafter lib prompt apply <sheet> <attempt>` itself). If a page round is running, do it when that round ends.
 4. Report the new library rev and which selected pages now differ from the library.
 
+For a shared library, sheet rounds run in the library workspace (`--workspace <library>`), not in the project. After the apply and `lib release`, ask the user whether to update this project now.
+
 ## 5. Selecting
 
 - `drafter select <page> <attempt> [--note "<user's words>"]`, or the user clicks *Select* in the live gallery.
+- With a shared library, selecting also saves the page (image, HTML, item names) as a usage example in the library folder on this computer. Tell the user once per project, at the first selection, and that `config set library.record_usage false` turns it off. If the user calls the work confidential, turn it off before the first selection.
 - File-mode gallery buttons copy a line such as `pdf-drafter: select p06 r07-a (note: …)` or `pdf-drafter: feedback p06 r07-a "…"`. When the user pastes one, run the matching command.
 
 ## 6. In-place edits (only on explicit request)

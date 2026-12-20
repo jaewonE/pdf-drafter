@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import List
 
-from . import FORMAT_VERSION
+from . import FORMAT_VERSION, SHARED_FORMAT
 from .util import DrafterError, read_json, stamp, write_json_atomic
 from .workspace import CONFIG, find_root
 
@@ -124,10 +124,10 @@ def migrate(start: Path) -> dict:
         raise DrafterError("no drafter.json found")
     cfg = read_json(root / CONFIG)
     v = cfg.get("format_version")
-    if v == FORMAT_VERSION:
+    if v in (FORMAT_VERSION, SHARED_FORMAT):
         return {"root": str(root), "from": v, "to": v, "changed": False, "backup": None, "changes": []}
-    if isinstance(v, int) and v > FORMAT_VERSION:
-        raise DrafterError("workspace format %d is newer than this tool (%d); update pdf-drafter" % (v, FORMAT_VERSION))
+    if isinstance(v, int) and v > SHARED_FORMAT:
+        raise DrafterError("workspace format %d is newer than this tool (%d); update pdf-drafter" % (v, SHARED_FORMAT))
     if v not in MIGRATIONS:
         raise DrafterError("no migration from format_version %r to %d" % (v, FORMAT_VERSION))
     start_v = v

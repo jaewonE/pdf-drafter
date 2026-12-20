@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from . import FORMAT_VERSION
+from . import FORMAT_VERSION, SHARED_FORMAT
 from .ids import SHEET_PREFIXES, attempt_sort_key, is_page_id, page_group, parse_attempt
 from .util import DrafterError, file_lock, read_json, write_json_atomic
 
@@ -35,7 +35,7 @@ LEVEL_CHECKS = ("blur_effects",)  # "error" | "warn" | "off"
 RETIRED_CHECKS = ("gradient_alpha",)  # WebKit PDF defect; Chrome keeps gradient alpha (d3.0)
 
 # Older formats this tool still reads as is. `migrate` rewrites them to FORMAT_VERSION.
-COMPATIBLE_FORMATS = (1,)
+COMPATIBLE_FORMATS = (1, SHARED_FORMAT)
 
 META_STATUSES = ("pending", "done", "failed", "needs-ui")
 
@@ -87,14 +87,14 @@ class Workspace:
     def check_version(self) -> None:
         v = self.config.get("format_version")
         if v != FORMAT_VERSION and v not in COMPATIBLE_FORMATS:
-            if isinstance(v, int) and v > FORMAT_VERSION:
+            if isinstance(v, int) and v > SHARED_FORMAT:
                 raise DrafterError("workspace format_version %s is newer than this tool (%d); update pdf-drafter"
-                                   % (v, FORMAT_VERSION))
+                                   % (v, SHARED_FORMAT))
             raise DrafterError("workspace format_version %r is not %d; run `migrate`" % (v, FORMAT_VERSION))
 
     @property
     def needs_migrate(self) -> bool:
-        return self.config.get("format_version") != FORMAT_VERSION
+        return self.config.get("format_version") == 1
 
     def validate_config(self) -> None:
         c = self.config
@@ -124,6 +124,23 @@ class Workspace:
         library = c.get("library", {})
         if not isinstance(library, dict) or type(library.get("enabled", False)) is not bool:
             raise DrafterError("drafter.json: library.enabled must be a boolean")
+        if c.get("kind") not in (None, "library"):
+            raise DrafterError('drafter.json: kind must be "library" when present')
+        if type(library.get("record_usage", True)) is not bool:
+            raise DrafterError("drafter.json: library.record_usage must be a boolean")
+        if "default_theme" in library and not isinstance(library["default_theme"], str):
+            raise DrafterError("drafter.json: library.default_theme must be a string")
+        source = library.get("source")
+        if source is not None:
+            if not (isinstance(source, dict) and isinstance(source.get("name"), str) and source["name"]
+                    and isinstance(source.get("release"), str) and source["release"]):
+                raise DrafterError('drafter.json: library.source must be {"name": str, "release": str}')
+            if c.get("kind") == "library":
+                raise DrafterError("drafter.json: a library working folder cannot be pinned to another library")
+            if not library.get("enabled"):
+                raise DrafterError("drafter.json: library.source needs library.enabled")
+        if (source is not None or c.get("kind") == "library") and c.get("format_version") != SHARED_FORMAT:
+            raise DrafterError("drafter.json: pinned and library folders need format_version %d" % SHARED_FORMAT)
 
     @property
     def round_defaults(self) -> dict:
@@ -148,8 +165,56 @@ class Workspace:
         return self.config.get("library", {}).get("enabled", False)
 
     @property
+    def is_library(self) -> bool:
+        """A global library working folder (d4.0): no pages, the original catalog."""
+        return self.config.get("kind") == "library"
+
+    @property
+    def library_source(self) -> Optional[dict]:
+        src = (self.config.get("library") or {}).get("source")
+        return src if isinstance(src, dict) else None
+
+    @property
+    def is_pinned(self) -> bool:
+        """A project that works with a read-only copy of one release of a global library."""
+        return self.library_source is not None
+
+    @property
+    def library_default_theme(self) -> Optional[str]:
+        """drafter.json library.default_theme (pinned projects); None otherwise."""
+        if not self.is_pinned:
+            return None
+        v = (self.config.get("library") or {}).get("default_theme")
+        return v if isinstance(v, str) and v else None
+
+    @property
+    def record_usage(self) -> bool:
+        return (self.config.get("library") or {}).get("record_usage", True) is not False
+
+    @property
+    def requests_dir(self) -> Path:
+        return self.root / "ui-requests" if self.is_pinned else self.library_dir / "requests"
+
+    @property
+    def ui_log_path(self) -> Path:
+        return self.root / "ui-requests" / "UI_LOG.md" if self.is_pinned else self.library_dir / "UI_LOG.md"
+
+    @property
     def library_dir(self) -> Path:
         return self.root / "library"
+
+    def refuse_pinned(self, what: str) -> None:
+        """Exit 2 with the library working folder to use instead (pinned projects only)."""
+        if not self.is_pinned:
+            return
+        from .shared import library_root
+        name = self.library_source["name"]
+        path = library_root(name)
+        raise DrafterError(
+            "%s is not allowed here: library/ is a read-only copy of the shared library %s (release %s).\n"
+            "Change the original in its working folder: %s\n"
+            "Run the command there: <your command> --workspace \"%s\"" % (
+                what, name, self.library_source["release"], path, path.as_posix()), 2)
 
     @property
     def sheets_dir(self) -> Path:
@@ -217,6 +282,10 @@ class Workspace:
     def runtime_dir(self) -> Path:
         """<root>/.drafter: machine-local runtime files (serve.json). Not versioned."""
         return self.root / ".drafter"
+
+    def refuse_library_pages(self, what: str) -> None:
+        if self.is_library:
+            raise DrafterError("%s: a library working folder has no pages (only library sheets)" % what, 2)
 
     def is_sheet(self, page: str) -> bool:
         # An older workspace can already have a content page with a reserved prefix.

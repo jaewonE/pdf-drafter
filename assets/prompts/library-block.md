@@ -4,7 +4,7 @@ Design library (required):
 - Theme: {{theme}}. Root element: <section class="page" data-theme="{{theme}}" data-template="<template name>">.
 - Build the page from ONE template and components in its slots (data-component="<name>").
 - The build warns (`library`) when the page: has no data-template, nests a data-template, or uses a template/component name not in library.json; has content in a template slot that is not inside a data-component; writes literal colors, font families or font sizes in page.css, <style> blocks or inline styles; uses inline style for anything but the layout variables {{layout_vars}}; links styles other than library/library.css and page.css, uses @import, or has invalid CSS.
-- Never edit library/. If the build reports library warnings you cannot remove with existing items:
+- Never edit library/ (in a project that uses a shared library it is a checked copy; an edit there is an error). If the build reports library warnings you cannot remove with existing items:
     {{python}} "{{drafter_py}}" lib request {{page}} {{attempt}} --reason "<what the page needs and why>" --reply-to <your address, if your host gives you one>
   {{ui_contact}}
   Then wait: {{python}} "{{drafter_py}}" lib wait <n>   (repeat on timeout, up to 3 times; then report "UI request #<n> unanswered" to the orchestrator and keep waiting). When the answer is in, follow it exactly and rebuild. You are not done while you wait.

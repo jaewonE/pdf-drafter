@@ -18,7 +18,7 @@ These rules apply to every draft. The workspace's own `rules/` files add design 
   <link rel="stylesheet" href="page.css">
   <section class="page" data-theme="blue" data-template="title-4col"> … </section>
   ```
-  Build the page from one template and components (`data-component`). `page.css` may only place and size things (using tokens and layout variables); it must not restyle library items or introduce colors, fonts or font sizes. Never edit `library/`; ask through `lib request` instead.
+  Build the page from one template and components (`data-component`). `page.css` may only place and size things (using tokens and layout variables); it must not restyle library items or introduce colors, fonts or font sizes. Never edit `library/`; ask through `lib request` instead. A project that uses a shared library has a checked copy there, and the paths above stay the same.
 - Do not include a check script; `build` injects its own.
 - Images go in `assets/` and are referenced relatively.
 - Fill `meta.json` → `title` (short name for the draft), `summary` (one sentence on the layout idea), `producer` (`agent`, `model`, `effort` as known). Leave other fields alone.

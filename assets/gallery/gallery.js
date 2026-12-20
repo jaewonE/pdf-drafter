@@ -95,6 +95,7 @@
   function pages() { return (D && D.pages) || []; }
   function sheets() { return (D && D.sheets) || []; }
   function library() { return D && D.library; }
+  function shared() { return (D && D.shared) || null; }
   function findPage(id) { return pages().concat(sheets()).find(function (p) { return p.id === id; }) || null; }
   function isSheet(p) { return sheets().includes(p); }
   function spacePages() { return state.space === "library" ? sheets() : pages(); }
@@ -674,8 +675,12 @@
   function renderLibrary(root) {
     root.classList.add("library-view");
     root.appendChild(h("div", { class: "page-head" }, [h("h2", { text: t("spaces.library") })]));
+    var sh = shared();
+    if (sh) root.appendChild(sharedHeader(sh));
+    if (sh && sh.kind === "pinned") { renderPinnedPreviews(root, sh); return; }
     if (!sheets().length) {
-      root.appendChild(h("p", { class: "empty", text: t("library.empty") }));
+      if (!(sh && sh.kind === "library" && sh.usage.length)) root.appendChild(h("p", { class: "empty", text: t("library.empty") }));
+      if (sh && sh.kind === "library") root.appendChild(usageSection(sh));
       return;
     }
     var primary = h("div", { class: "sheet-primary" });
@@ -712,7 +717,117 @@
         root.appendChild(detail);
       }
     });
+    if (sh && sh.kind === "library") root.appendChild(usageSection(sh));
   }
+
+  /* ---------- shared library (d4.0) ---------- */
+  function sharedHeader(sh) {
+    var kids = [h("div", { class: "shared-name" }, [
+      h("b", { text: sh.name }),
+      h("span", { class: "mono", text: sh.kind === "pinned" ? t("shared.pinned", { release: sh.release }) :
+        t("shared.latest", { release: sh.latest || t("shared.none") }) })])];
+    if (sh.kind === "library" && sh.editing) {
+      kids.push(h("p", { class: "shared-note", text: t("shared.editing", { by: sh.editing.by, since: fmtTime(sh.editing.since),
+        reason: sh.editing.reason || "" }) }));
+    }
+    if (sh.kind === "pinned" && sh.newer) {
+      kids.push(h("p", { class: "shared-note new", text: t("shared.newer", { release: sh.newer }) }));
+      if (sh.update_command) kids.push(h("code", { class: "shared-cmd", text: sh.update_command }));
+    }
+    return h("div", { class: "shared-head" }, kids);
+  }
+
+  function groupLabel(g) { return t("library." + g) || g; }
+  function renderPinnedPreviews(root, sh) {
+    if (!sh.previews.length) { root.appendChild(h("p", { class: "empty", text: t("shared.noPreviews") })); return; }
+    var primary = h("div", { class: "sheet-primary" });
+    root.appendChild(primary);
+    SHEET_GROUPS.forEach(function (group, index) {
+      var list = sh.previews.filter(function (p) { return p.group === group; });
+      if (!list.length) return;
+      var grid = h("div", { class: "sheet-grid" }, list.map(function (p) {
+        var label = (p.items || []).map(function (i) { return i.name ? i.id + " · " + i.name : i.id; }).join(", ");
+        var cap = group === "tpl" ? label : (p.title || label);
+        return h("article", { class: "sheet-tile" }, [
+          h("button", { class: "sheet-preview", type: "button", "aria-label": p.sheet + " " + cap,
+            onclick: function () { openLightbox({ image: p.image, title: p.sheet + " " + cap, lines: [label] }); } }, [
+            h("div", { class: "thumb" }, [h("img", { src: p.image, alt: p.sheet, loading: "lazy" })])]),
+          h("div", { class: "sheet-caption" }, [h("b", { class: "mono", text: p.sheet }),
+            cap ? h("span", { class: "sheet-name", text: cap }) : null])
+        ]);
+      }));
+      if (index < 2) primary.appendChild(h("section", { class: "sheet-section" }, [h("h3", { text: groupLabel(group) }), grid]));
+      else {
+        var detail = h("details", { class: "sheet-section folded" }, [h("summary", { text: groupLabel(group) }), grid]);
+        detail.open = !!(state.folded && state.folded[group]);
+        detail.addEventListener("toggle", function () { state.folded = state.folded || {}; state.folded[group] = detail.open; });
+        root.appendChild(detail);
+      }
+    });
+  }
+
+  function usageSection(sh) {
+    var box = h("section", { class: "usage-section" });
+    box.appendChild(h("h3", { text: t("usage.title") }));
+    box.appendChild(h("p", { class: "usage-note", text: t("usage.note") }));
+    if (!sh.usage.length) { box.appendChild(h("p", { class: "empty", text: t("usage.empty") })); return box; }
+    var filter = h("select", { class: "usage-filter", "aria-label": t("usage.filter") }, [
+      h("option", { value: "", text: t("usage.all") })].concat((sh.usage_items || []).map(function (i) {
+      return h("option", { value: i.kind + ":" + i.name, text: i.id + " · " + i.name }); })));
+    filter.value = state.usageFilter || "";
+    var grid = h("div", { class: "sheet-grid usage-grid" });
+    function draw() {
+      state.usageFilter = filter.value;
+      var parts = filter.value.split(":");
+      var list = sh.usage.filter(function (r) {
+        if (!filter.value) return true;
+        return parts[0] === "template" ? r.template === parts[1] : (r.components || []).indexOf(parts[1]) >= 0;
+      });
+      grid.replaceChildren.apply(grid, list.length ? list.map(function (r) {
+        var lines = [t("usage.project") + ": " + (r.project || "") + " · " + r.page + " " + r.attempt,
+          t("usage.release") + ": " + r.release + (r.theme ? " · " + r.theme : ""),
+          t("usage.template") + ": " + (r.template || "-"),
+          t("usage.components") + ": " + ((r.components || []).join(", ") || "-")];
+        return h("article", { class: "sheet-tile usage-tile" }, [
+          h("button", { class: "sheet-preview", type: "button", "aria-label": r.title || r.page,
+            onclick: function () { openLightbox({ image: r.image, title: r.title || r.page, lines: lines }); } }, [
+            h("div", { class: "thumb" }, [h("img", { src: r.image, alt: r.title || r.page, loading: "lazy" })])]),
+          h("div", { class: "sheet-caption usage-caption" }, [
+            h("b", { text: r.title || r.page }),
+            h("span", { class: "sheet-name", text: (r.project || "") + " · " + String(r.at || "").slice(0, 10) }),
+            r.template ? h("span", { class: "badge", text: r.template }) : null])
+        ]);
+      }) : [h("p", { class: "empty", text: t("usage.noMatch") })]);
+    }
+    filter.addEventListener("change", draw);
+    box.appendChild(h("div", { class: "usage-bar" }, [h("label", { text: t("usage.filter") + " " }, [filter])]));
+    box.appendChild(grid);
+    draw();
+    return box;
+  }
+
+  function openLightbox(info) {
+    closeLightbox();
+    var box = h("div", { class: "lightbox", id: "lightbox", role: "dialog", "aria-modal": "true", "aria-label": info.title || "" }, [
+      h("div", { class: "lightbox-backdrop", onclick: closeLightbox }),
+      h("div", { class: "lightbox-panel" }, [
+        h("button", { type: "button", class: "close-btn", text: "✕", "aria-label": t("viewer.close"), onclick: closeLightbox }),
+        h("img", { src: info.image, alt: info.title || "" }),
+        h("div", { class: "lightbox-info" }, [h("b", { text: info.title || "" })].concat(
+          (info.lines || []).filter(Boolean).map(function (l) { return h("div", { text: l }); })))
+      ])
+    ]);
+    document.body.appendChild(box);
+    state.lightbox = true;
+  }
+  function closeLightbox() {
+    var box = document.getElementById("lightbox");
+    if (box) box.remove();
+    state.lightbox = false;
+  }
+
+  // A shared library working folder has no pages: open its Library space first.
+  function startInLibrary() { return !!shared() && shared().kind === "library" && !pages().length && location.hash !== "#slides"; }
 
   function revisionDiffers(p, a) {
     return !!library() && isSel(p, a) && a.library_rev !== library().rev;
@@ -933,7 +1048,7 @@
       else if (!$("#modal").hidden) closeModal();
       renderAll();
     } else {
-      changeSpace(library() && location.hash === "#library" ? "library" : "slides", false);
+      changeSpace(library() && (location.hash === "#library" || startInLibrary()) ? "library" : "slides", false);
     }
     if (wasSettings && $("#modal").hidden) $("#settings-open").focus();
   }
@@ -1110,6 +1225,8 @@
     var lib = [];
     if (themes.length) lib.push(select("library.default_theme", "settings.theme",
       themes.map(function (theme) { return [theme, theme]; }), (library() || {}).default_theme));
+    if (shared() && shared().kind === "pinned") lib.push(select("library.record_usage", "settings.recordUsage",
+      [["true", t("settings.on")], ["false", t("settings.off")]], true, function (v) { return v === "true"; }));
     lib.push(select("checks.library", "settings.check", [["warn", t("settings.warn")], ["off", t("settings.off")]], "warn"));
     lib.push(select("checks.type3_fonts", "settings.type3",
       [["true", t("settings.on")], ["false", t("settings.off")], ["allow-outlines", t("settings.allowOutlines")]],
@@ -1612,6 +1729,10 @@
     document.addEventListener("keydown", function (e) {
       if (dialogOpen()) {
         if (e.key === "Escape") { e.preventDefault(); closeDialog(); }
+        return;
+      }
+      if (state.lightbox) {
+        if (e.key === "Escape") { e.preventDefault(); closeLightbox(); }
         return;
       }
       if (state.settings && e.key === "Escape") { e.preventDefault(); closeSettings(); return; }

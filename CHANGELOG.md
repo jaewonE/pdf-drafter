@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.0.0 — 2026-12-20
+
+- **Shared libraries.** One original per library under `~/.pdf-drafter/libraries/<name>/` (`PDF_DRAFTER_HOME` changes the place). New `lib list`, `lib create`, `lib adopt`, `lib release`, `lib use`, `lib update`, `lib usage`. A release is an unchangeable copy with file hashes and previews; a project pins one release as a read-only `library/` copy and moves on only with `lib update` (refused while a round is running if existing items change, unless `--allow-changes`).
+- **Three kinds of folders.** Local folders behave exactly as in 3.3. Pinned projects and library folders use `format_version` 3 (older tools refuse them; `migrate` still only upgrades 1 → 2). A pinned project keeps UI requests and `UI_LOG.md` in `ui-requests/` and its default theme in `drafter.json`.
+- **Edit marks.** `lib snapshot`, `theme add`, `lib apply` (and `lib release`) take `--by` and `--take-over`; one session edits a library at a time.
+- **Usage examples.** Selecting a page of a pinned project saves its image, HTML and CSS plus project, release, theme, template and components in the library's `usage/` (failures only warn; `library.record_usage: false` turns it off).
+- **Gallery.** The Library space of a pinned project shows the release previews, the release and a hint when a newer release exists; a library folder opens in Library and lists usage examples with an item filter. Settings gain `library.record_usage`.
+- **Prompts.** `ui-common.md` has `{{shared_block}}` (empty for local libraries; `ui-shared-project.md` / `ui-shared-library.md` otherwise).
+
 ## 3.3.0 — 2026-12-19
 
 - **Template sheets show the template at full page size.** A `tpl` sheet is now exactly the page a draft made from that template would be: no 56% scaling, sheet title or item label, and no sheet styles that could change it. Component, element and theme sheets are unchanged.

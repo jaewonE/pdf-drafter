@@ -4,8 +4,9 @@ from __future__ import annotations
 import os as _os
 import sys as _sys
 
-TOOL_VERSION = "3.3.0"
-FORMAT_VERSION = 2
+TOOL_VERSION = "4.0.0"
+FORMAT_VERSION = 2  # what `init` creates
+SHARED_FORMAT = 3  # pinned projects and library working folders (d4.0)
 
 # The one place the bundled packages join sys.path: first, so another pypdf installed for the
 # user's Python never mixes in. Only this process is affected.

@@ -112,3 +112,7 @@ _gallery/         generated gallery
 GPL-3.0. See [LICENSE](LICENSE).
 
 Bundled third-party code in `scripts/drafter/_vendor/` keeps its own license: pypdf 6.21.4 (BSD-3-Clause, `_vendor/pypdf/LICENSE`) and typing_extensions 4.16.0 (PSF-2.0, `_vendor/typing_extensions.LICENSE`). See `_vendor/README.md`.
+
+## Shared libraries (4.0)
+
+A design library can live once on your computer (`~/.pdf-drafter/libraries/<name>/`, or `PDF_DRAFTER_HOME`) and be used by several projects. `lib create` or `lib adopt` makes one, `lib release` publishes a finished version, and a project pins a copy with `lib use <name>`; `lib update` moves it to a newer release on purpose, so another project's change never alters your pages. Selecting a page saves it as a usage example in the library (turn off with `config set library.record_usage false`). Projects without a shared library work as before. See `references/library.md` §11 and `references/commands.md`.
