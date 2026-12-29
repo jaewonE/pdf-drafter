@@ -65,6 +65,8 @@ py -3 "%USERPROFILE%/.agents/skills/pdf-drafter/scripts/drafter.py" status   # W
 
 Add a reference image, PDF, local HTML or presentation with `ref add` and prepare it with `ref prep` (split grid sheets with `ref crop --grid CxR`). Use the resulting page images and extracted facts to build a shared library of themes, elements, components and templates. Open **Library** in the gallery to review the generated sheets.
 
+Register a local style catalog with `pack source add <folder>`, browse it with `pack list` and copy a pack with `ref add --pack <slug>`. Use `ref add <images…> --name N --group` for an ordered image set. Preparation creates `overview.png` for three or more pages.
+
 Open **⚙ Settings** to change view preferences and, in live mode, save workspace settings (including font embedding checks for system fonts). File mode copies a command for workspace changes.
 
 ## Example

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import re
 import shutil
 import tempfile
@@ -10,8 +11,8 @@ from urllib.parse import urlsplit
 from xml.etree import ElementTree
 import zipfile
 
-from . import render
-from .brief import render_template
+from . import packs, render
+from .brief import render_template, render_text
 from .convert import convert_presentation
 from .library import NAME
 from .util import ASSETS, DRAFTER_PY, SKILL_ROOT, DrafterError, file_lock, replace, write_json_atomic, write_text_atomic
@@ -35,7 +36,9 @@ def _original(dir):
 
 
 def _format(path):
-    if path.suffix.lower() in IMAGE:
+    if path.is_dir() and path.name == "original.pack":
+        return "pack"
+    if (path.is_dir() and path.name == "original.images") or path.suffix.lower() in IMAGE:
         return "image"
     if path.suffix.lower() == ".pdf":
         return "pdf"
@@ -84,7 +87,13 @@ def list_refs(ws):
     return result
 
 
-def add_refs(ws, inputs, name=None):
+def add_refs(ws, inputs, name=None, pack=None, group=False, warnings=None):
+    if pack is not None and (inputs or group):
+        raise DrafterError("--pack cannot be combined with files or --group")
+    if pack is None and not inputs:
+        raise DrafterError("ref add needs files or --pack")
+    if group and not name:
+        raise DrafterError("--group requires --name")
     if name is not None and not NAME.fullmatch(name):
         raise DrafterError("--name must be kebab-case")
     sources = []
@@ -96,6 +105,16 @@ def add_refs(ws, inputs, name=None):
             sources.append((None, value))
         else:
             raise DrafterError("reference file does not exist: " + value)
+    if group and any(not path or not path.is_file() or path.suffix.lower() not in IMAGE
+                     for path, _ in sources):
+        raise DrafterError("--group accepts only image files")
+    if pack is not None:
+        selected, notes = packs.lookup(pack)
+        if warnings is not None:
+            warnings.extend(notes)
+        name = name or pack
+    if group or pack is not None:
+        sources = [(None, None)]
     added = []
     root = _reference_root(ws)
     with file_lock(ws.runtime_dir / "references.lock"):
@@ -110,7 +129,19 @@ def add_refs(ws, inputs, name=None):
             with tempfile.TemporaryDirectory(prefix=".add-", dir=str(root)) as tmp:
                 stage = Path(tmp) / "reference"
                 stage.mkdir()
-                if url:
+                if pack is not None:
+                    try:
+                        packs.snapshot(selected, stage / "original.pack")
+                    except OSError as exc:
+                        raise DrafterError("cannot copy style pack: " + packs.line(exc), 1)
+                elif group:
+                    folder = stage / "original.images"
+                    folder.mkdir()
+                    for i, value in enumerate(inputs, 1):
+                        path = Path(value).expanduser()
+                        shutil.copyfile(path, folder / ("%03d%s" % (i, path.suffix)))
+                    write_json_atomic(stage / "image-names.json", [Path(value).name for value in inputs])
+                elif url:
                     write_text_atomic(stage / "original.url", url + "\n")
                 elif source.is_dir() and source.suffix.lower() not in SLIDES:
                     is_html = any(p.is_file() and p.suffix.lower() in HTML for p in source.iterdir())
@@ -181,6 +212,28 @@ def _pptx_facts(original):
     return data
 
 
+def _prepare_images(original, pages, width, facts):
+    is_pack = facts["format"] == "pack"
+    if is_pack:
+        data = json.loads((original / "pack.json").read_text(encoding="utf-8"))
+        facts.update({k: data[k] for k in ("slug", "track", "source", "commit", "license")})
+        entries = data["pages"]
+        facts["pages"] = []
+    else:
+        names = json.loads((original.parent / "image-names.json").read_text(encoding="utf-8"))
+        entries = [{"file": "%03d%s" % (i, Path(name).suffix), "source_name": name}
+                   for i, name in enumerate(names, 1)]
+        facts["images"] = []
+    for index, entry in enumerate(entries, 1):
+        dest = pages / ("p%02d.png" % index)
+        source = packs.checked_file(original, entry["file"])
+        result = render.image_fit(source, dest, 1280 if is_pack else width, enlarge=not is_pack)
+        record = dict(entry, file=dest.name,
+                      size_px={"width": result["source_width"], "height": result["source_height"]},
+                      prepared_size_px={"width": result["width"], "height": result["height"]})
+        facts["pages" if is_pack else "images"].append(record)
+
+
 def prep_refs(ws, name=None):
     refs = [name] if name else [r["name"] for r in list_refs(ws)]
     messages = []
@@ -197,7 +250,12 @@ def prep_refs(ws, name=None):
                 pages.mkdir()
                 facts = {"format": fmt}
                 note = ""
-                if fmt == "image":
+                if fmt == "pack" or original.name == "original.images":
+                    try:
+                        _prepare_images(original, pages, ws.width, facts)
+                    except (OSError, ValueError, KeyError, TypeError) as exc:
+                        raise DrafterError("invalid image reference: %s" % exc)
+                elif fmt == "image":
                     dest = pages / "p01.png"
                     r = render.image_fit(original, dest, ws.width, enlarge=True)
                     facts.update(size_px={"width": r["source_width"], "height": r["source_height"]},
@@ -223,6 +281,11 @@ def prep_refs(ws, name=None):
                     note = "; %s (%s)" % (PDF_NOTE, CONVERTED)
                 dst = dir / PAGES
                 new = {p.name for p in pages.glob("*.png")}
+                overview = dir / "overview.png"
+                if len(new) >= 3:
+                    ordered = sorted(pages.glob("*.png"), key=lambda p: int(p.stem[1:]))
+                    render.image_sheet(ordered, stage / overview.name, overview=True)
+                    facts["overview"] = overview.name
                 if new or dst.is_dir():
                     dst.mkdir(exist_ok=True)
                 for path in pages.glob("*.png"):
@@ -230,11 +293,19 @@ def prep_refs(ws, name=None):
                 for path in (dst.glob("*.png") if dst.is_dir() else []):
                     if PAGE.fullmatch(path.stem) and path.name not in new:
                         path.unlink()
+                if "overview" in facts:
+                    replace(str(stage / overview.name), str(overview))
+                elif overview.is_file():
+                    overview.unlink()
                 write_json_atomic(dir / "facts.json", facts)
             if fmt in ("pdf", "presentation"):
                 messages.append("%s: facts.json (%s pages)%s" % (ref, facts.get("pages", "?"), note))
             else:
                 messages.append("%s: %d prepared page(s)" % (ref, len(new)))
+                counts = facts.get("sections")
+                if counts and counts["visible"] < counts["total"]:
+                    messages.append("%s: %d of %d sections visible: ask the user for images or a PDF."
+                                    % (ref, counts["visible"], counts["total"]))
     return [r for r in list_refs(ws) if r["name"] in refs], messages
 
 
@@ -294,6 +365,14 @@ def crop_ref(ws, name, page, rects=None, grid=None, inset=0):
 
 def ref_prompt(ws, name):
     dir, path = _ref(ws, name)
-    return render_template(ASSETS / "prompts/ref-analysis.md",
-                           {"workspace": ws.root, "ref_dir": dir, "original": path, "ref_name": name,
-                            "width": ws.width, "height": ws.height, "drafter_py": DRAFTER_PY, "skill_root": SKILL_ROOT})
+    values = {"workspace": ws.root, "ref_dir": dir, "original": path, "ref_name": name,
+              "width": ws.width, "height": ws.height, "drafter_py": DRAFTER_PY, "skill_root": SKILL_ROOT}
+    template = (ASSETS / "prompts/ref-analysis.md").read_text(encoding="utf-8")
+    block = ""
+    if _format(path) == "pack":
+        data = json.loads((path / "pack.json").read_text(encoding="utf-8"))
+        values.update(pack_dir=path, pack_name=data["display_name"], pack_track=data["track"])
+        block = render_template(ASSETS / "prompts/ref-analysis-pack.md", values).strip()
+    else:
+        template = re.sub(r"(?m)^[ \t]*{{pack_block}}[ \t]*\n", "", template)
+    return render_text(template, values).replace("{{pack_block}}", block)

@@ -538,6 +538,78 @@ def image_fit(src: Path, out: Path, width: int, enlarge: bool = False) -> dict:
     return item
 
 
+SHEET_JS = """async ({items, columns, width, mime}) => {
+  const cell = width / columns;
+  const height = Math.round(cell * 0.75);
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = Math.ceil(items.length / columns) * (height + 32);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "white";
+  ctx.fillRect(0, 0, width, canvas.height);
+  ctx.fillStyle = "black";
+  ctx.font = "18px sans-serif";
+  ctx.textAlign = "center";
+  ctx.imageSmoothingQuality = "high";
+  for (const [i, item] of items.entries()) {
+    const img = new Image();
+    img.src = item.src;
+    await img.decode();
+    const scale = Math.min(1, (cell - 8) / img.naturalWidth, (height - 8) / img.naturalHeight);
+    const w = img.naturalWidth * scale, h = img.naturalHeight * scale;
+    const x = (i % columns + 0.5) * cell, y = Math.floor(i / columns) * (height + 32);
+    ctx.drawImage(img, x - w / 2, y + (height - h) / 2, w, h);
+    ctx.fillText(item.label, x, y + height + 21, cell - 8);
+  }
+  return JSON.stringify({width, height: canvas.height, data: canvas.toDataURL(mime, 0.92)});
+}"""
+
+
+def image_sheet(inputs, out, columns=4, width=1920, overview=False):
+    """Keep the browser inside a temporary folder, even for unrelated input paths."""
+    import shutil
+    import tempfile
+    if overview:
+        columns = max(columns, int(len(inputs) ** 0.5 + 0.99))
+    if not inputs or (len(inputs) > 40 and not overview):
+        raise DrafterError("image sheet requires 1 to 40 images")
+    if columns < 1 or width < 16 * columns:
+        raise DrafterError("use positive columns and at least 16 pixels per column")
+    with tempfile.TemporaryDirectory(prefix="drafter-sheet-") as tmp, session() as s:
+        root = Path(tmp).resolve()
+        html = root / "sheet.html"
+        html.write_text("<!doctype html><meta charset=utf-8>", encoding="utf-8")
+        items = []
+        for index, src in enumerate(inputs):
+            if not src.is_file() or src.suffix.lower() not in BROWSER_IMAGES | HEIC:
+                raise DrafterError("expected an image: %s" % src)
+            with _decodable(src) as real:
+                name = str(index) + real.suffix
+                shutil.copyfile(real, root / name)
+            items.append({"src": name, "label": src.stem})
+        op = {"items": items, "columns": columns, "width": width,
+              "mime": MIME_BY_SUFFIX.get(out.suffix.lower(), "image/png")}
+        deadline = time.monotonic() + 90
+        try:
+            with s.tab(deadline, root) as page:
+                error = _load(page, html.as_uri(), deadline)
+                if error:
+                    raise DrafterError("cannot load sheet: " + error, 1)
+                result = page.evaluate("(%s)(%s)" % (SHEET_JS, json.dumps(op)), deadline, await_promise=True)
+        except CDPError as exc:
+            raise DrafterError("image sheet failed: " + exc.message, 1)
+        if "exception" in result:
+            raise DrafterError("image sheet failed: " + result["exception"], 1)
+        data = json.loads(result["value"])
+        encoded = data.pop("data")
+        if not encoded.startswith("data:image/"):
+            raise DrafterError("image sheet exceeds browser canvas limits", 1)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        data["bytes"] = out.write_bytes(base64.b64decode(encoded.split(",", 1)[1]))
+        data["out"] = str(out)
+        return data
+
+
 def image_crop(src: Path, rects: List[Tuple[int, int, int, int]], outs: List[Path],
                width: Optional[int] = None) -> List[dict]:
     r = image_ops(src, [{"out": o, "rect": list(rc), "width": width} for rc, o in zip(rects, outs)])

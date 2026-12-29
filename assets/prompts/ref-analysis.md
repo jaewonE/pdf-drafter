@@ -7,7 +7,8 @@ Commands: {{python}} "{{drafter_py}}" <command>
 
 Read first: {{skill_root}}/references/references.md (format and rules of ANALYSIS.md).
 
-1. Look at every prepared page image; for a PDF read the original; for a presentation read {{ref_dir}}/converted.pdf. If an image is a contact sheet of several slides, crop it first:
+{{pack_block}}
+1. Look at {{ref_dir}}/overview.png first when it exists: it shows all pages small on one sheet. Then open only the pages you need in detail, five at most, chosen because they differ from each other. Without an overview, look at the prepared page images (ten at most). For a PDF read the original; for a presentation read {{ref_dir}}/converted.pdf. If an image is a contact sheet of several slides, crop it first:
    {{python}} "{{drafter_py}}" ref crop {{ref_name}} <page> --rect x,y,w,h [--rect …]
 2. Write {{ref_dir}}/ANALYSIS.md: Overall, Theme, Elements, Components, Layouts and templates, Signature, Avoid, Not reused, and (only if needed) Needs from user.
    Signature: 3–7 motifs that make this style recognizable, each with the pages where you saw it; no page, no row. Avoid: what this style never does, visible and judgeable, each with `→` and the alternative.

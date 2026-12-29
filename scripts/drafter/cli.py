@@ -587,6 +587,10 @@ def cmd_serve(args) -> Result:
 def cmd_image(args) -> Result:
     from . import render as rnd
     import re as _re
+    if args.image_cmd == "sheet":
+        result = rnd.image_sheet([Path(value).expanduser() for value in args.inputs],
+                                 Path(args.out).expanduser(), args.columns, args.width)
+        return result, ["wrote " + result["out"]], EXIT_OK
     src = Path(args.input).expanduser()
     if args.image_cmd == "fit":
         r = rnd.image_fit(src, Path(args.out).expanduser(), args.width, enlarge=args.enlarge)
@@ -773,12 +777,17 @@ def make_parser() -> argparse.ArgumentParser:
     s.set_defaults(fn=cmd_migrate)
 
     s = sub.add_parser("image", help="image fit <in> --width N --out <out> | image crop <in> --rect x,y,w,h --out <out>")
-    isub = s.add_subparsers(dest="image_cmd", metavar="fit|crop", parser_class=_Parser)
+    isub = s.add_subparsers(dest="image_cmd", metavar="fit|crop|sheet", parser_class=_Parser)
     a = isub.add_parser("fit", help="scale an image to a width (never enlarges unless --enlarge)")
     a.add_argument("input")
     a.add_argument("--width", type=int, required=True)
     a.add_argument("--out", required=True, help="output file (.png, .jpg or .webp)")
     a.add_argument("--enlarge", action="store_true")
+    a = isub.add_parser("sheet", help="make a labeled grid of up to 40 images")
+    a.add_argument("inputs", nargs="+")
+    a.add_argument("--out", required=True)
+    a.add_argument("--columns", type=int, default=4)
+    a.add_argument("--width", type=int, default=1920)
     a = isub.add_parser("crop", help="cut one or more rectangles (source pixels) out of an image")
     a.add_argument("input")
     a.add_argument("--rect", action="append", required=True, help="x,y,w,h (repeatable)")
@@ -841,6 +850,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             out.update(e.data)
             print(json.dumps(out, ensure_ascii=False, indent=2))
         else:
+            for warning in e.data.get("warnings", []):
+                print("warning: " + warning, file=sys.stderr)
             print("error: %s" % e.message, file=sys.stderr)
         return e.code
     except KeyboardInterrupt:

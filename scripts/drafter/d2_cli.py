@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import library, ref_inputs, roster, settings, shared, sheets, ui_requests
+from . import library, packs, ref_inputs, roster, settings, shared, sheets, ui_requests
 from .gallery import refresh_quiet
 from .util import DrafterError, dumps, file_lock
 from .workspace import Workspace
@@ -55,9 +55,11 @@ def roster_command(args):
 def reference_command(args):
     ws = _ws(args)
     if args.action == "add":
-        refs = ref_inputs.add_refs(ws, args.files, args.name)
+        warnings = []
+        refs = ref_inputs.add_refs(ws, args.files, args.name, args.pack, args.group, warnings)
         refresh_quiet(ws)
-        return {"references": refs}, ["added %s (%s)" % (r["name"], r["format"]) for r in refs], 0
+        lines = ["added %s (%s)" % (r["name"], r["format"]) for r in refs]
+        return {"references": refs, "warnings": warnings}, lines + ["warning: " + w for w in warnings], 0
     if args.action == "prep":
         refs, messages = ref_inputs.prep_refs(ws, args.name)
         refresh_quiet(ws)
@@ -315,10 +317,24 @@ def register(sub):
     p.add_argument("role", nargs="?")
     rst.set_defaults(fn=roster_command)
 
+    pack = sub.add_parser("pack", help="browse local style pack catalogs")
+    actions = pack.add_subparsers(dest="action", required=True)
+    source = actions.add_parser("source").add_subparsers(dest="operation", required=True)
+    for operation in ("add", "remove"):
+        source.add_parser(operation).add_argument("folder")
+    source.add_parser("list")
+    p = actions.add_parser("list")
+    p.add_argument("--track", choices=packs.TRACKS)
+    p.add_argument("--text", default="")
+    actions.add_parser("show").add_argument("slug")
+    pack.set_defaults(fn=packs.command, needs_ws=False)
+
     refs = sub.add_parser("ref", help="add, prepare, crop or list style references")
     cmds = refs.add_subparsers(dest="action", required=True)
     p = cmds.add_parser("add")
-    p.add_argument("files", nargs="+")
+    p.add_argument("files", nargs="*")
+    p.add_argument("--pack")
+    p.add_argument("--group", action="store_true")
     p.add_argument("--name")
     cmds.add_parser("prep").add_argument("name", nargs="?")
     p = cmds.add_parser("crop")

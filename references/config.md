@@ -1,5 +1,13 @@
 # Workspace files
 
+## Shared pack sources
+
+`pack source add` and `pack source remove` update `packs.json` under `PDF_DRAFTER_HOME` (default `~/.pdf-drafter`). Sources are absolute paths in registration order. The first usable pack wins when slugs overlap.
+
+```json
+{"format_version": 1, "sources": ["/path/to/catalog-root"]}
+```
+
 ## drafter.json (edit freely)
 
 ```json

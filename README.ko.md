@@ -65,6 +65,8 @@ py -3 "%USERPROFILE%/.agents/skills/pdf-drafter/scripts/drafter.py" status   # W
 
 이미지·PDF·로컬 HTML·프레젠테이션을 `ref add`로 추가하고 `ref prep`으로 전처리합니다(격자 시트는 `ref crop --grid CxR`로 나눕니다). 추출한 쪽 이미지와 사실 데이터를 토대로 테마·요소·컴포넌트·템플릿을 공통 라이브러리로 구성합니다. 갤러리의 **라이브러리**에서 자동 생성된 시트를 볼 수 있습니다.
 
+`pack source add <폴더>`로 로컬 스타일 카탈로그를 등록하고 `pack list`로 조회한 뒤 `ref add --pack <slug>`로 팩을 복사합니다. 이미지 여러 장은 `ref add <이미지…> --name N --group`으로 순서대로 묶습니다. 준비한 쪽이 세 장 이상이면 `overview.png`도 생성합니다.
+
 **⚙ 설정**에서 보기 환경을 바꿀 수 있습니다. 라이브 모드는 작업 설정(시스템 글꼴 포함 검사 포함)을 저장하고, 파일 모드는 변경 명령을 복사합니다.
 
 ## 예제

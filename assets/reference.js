@@ -7,6 +7,21 @@ window.__drafterReference = function () {
   };
   let sections = Array.from(document.querySelectorAll(".page")).filter(visible);
   if (!sections.length) sections = Array.from(document.querySelectorAll("section")).filter(visible);
+  let candidates = [];
+  for (const selector of [".page", "section", ".slide"]) {
+    candidates = Array.from(document.querySelectorAll(selector))
+      .filter(el => !el.parentElement?.closest(selector));
+    if (candidates.length) break;
+  }
+  const shown = candidates.filter(el => {
+    if (!visible(el)) return false;
+    let opacity = 1;
+    for (let node = el; node; node = node.parentElement) {
+      opacity *= Number(getComputedStyle(node).opacity);
+    }
+    return opacity > 0;
+  });
+  const counts = candidates.length >= 2 ? {total: candidates.length, visible: shown.length} : undefined;
   const boxes = sections.map(el => {
     const r = el.getBoundingClientRect();
     return [r.left + scrollX, r.top + scrollY, r.width, r.height];
@@ -53,5 +68,5 @@ window.__drafterReference = function () {
   }
   const top = map => Array.from(map, ([value, count]) => ({ value, count }))
     .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value)).slice(0, 20);
-  return { boxes, css_variables: values, fonts: top(fonts), colors: top(colors), font_sizes: top(sizes) };
+  return { sections: counts, boxes, css_variables: values, fonts: top(fonts), colors: top(colors), font_sizes: top(sizes) };
 };

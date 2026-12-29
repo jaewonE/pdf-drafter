@@ -4,7 +4,7 @@ from __future__ import annotations
 import os as _os
 import sys as _sys
 
-TOOL_VERSION = "4.1.0"
+TOOL_VERSION = "4.2.0"
 FORMAT_VERSION = 2  # what `init` creates
 SHARED_FORMAT = 3  # pinned projects and library working folders (d4.0)
 

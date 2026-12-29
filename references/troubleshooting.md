@@ -45,3 +45,9 @@ Commands below: `drafter` = `python3 "<skill>/scripts/drafter.py"` (Windows: `py
 - **`lib update` refuses during a round.** The new release also changes or removes existing items. Ask the user; `--allow-changes` applies it.
 - **"shared library … not found on this computer".** `lib use` and `lib update` need the library under `$PDF_DRAFTER_HOME/libraries/`. Building, `lib check`, gallery and export of a pinned project work without it.
 - **A usage example was not recorded.** It needs a successful build with a `library_rev` that belongs to that library, and the library folder on this computer. The selection itself is never blocked.
+
+## Missing packs or hidden slides
+
+Run `pack source list` to check paths and counts. If a source moved, remove the old path and register the new one. Check `pack list` warnings for invalid entries, missing files and duplicate slugs. Only passing entries in version 2 catalogs are eligible. Existing pack references keep their own copies.
+
+If `ref prep` reports hidden HTML sections, ask for a PDF or an ordered set of images. Use `ref add <images…> --name N --group` to keep the images together.
