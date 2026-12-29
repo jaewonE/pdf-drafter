@@ -254,7 +254,7 @@
       "check.text_layer.name": "Selectable text",
       "check.text_layer.desc": "The PDF has no text that can be selected or searched.",
       "check.library.name": "Design library",
-      "check.library.desc": "Some styles do not follow the shared design library, such as a color or font written directly.",
+      "check.library.desc": "A page may lack a valid theme, or a style may use a color or font directly.",
       "check.standalone.name": "Single-file copy",
       "check.standalone.desc": "Some files could not be packed into the single-file HTML copy of this draft.",
 
@@ -531,7 +531,7 @@
       "check.text_layer.name": "글자 선택 가능",
       "check.text_layer.desc": "PDF에 선택하거나 검색할 수 있는 글자가 없습니다.",
       "check.library.name": "디자인 라이브러리 준수",
-      "check.library.desc": "색이나 글꼴을 직접 적는 등 공용 디자인 라이브러리를 따르지 않은 스타일이 있습니다.",
+      "check.library.desc": "쪽에 유효한 테마가 없거나 스타일에 색이나 글꼴을 직접 지정했습니다.",
       "check.standalone.name": "단일 파일 사본",
       "check.standalone.desc": "이 시안의 단일 HTML 사본에 담지 못한 파일이 있습니다.",
 

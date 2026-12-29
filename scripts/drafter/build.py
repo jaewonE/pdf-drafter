@@ -362,15 +362,17 @@ def _build_attempt(ws, page, attempt, adir, check_js, catalog):
         opts["contrast_exceptions"] = [str(e.get("selector") or "") for e in exceptions
                                        if e.get("check") == "contrast"]
     findings = []
-    library_check = catalog is not None and not sheet and cfg.get("library", "warn") != "off"
+    library_check = catalog is not None and cfg.get("library", "warn") != "off"
     if library_check:
+        opts["library"] = {"themes": list(catalog["themes"])}
+    if library_check and not sheet:
         findings, color_candidates = css_candidates(adir, catalog["layout_vars"])
-        opts["library"] = {
+        opts["library"].update({
             "templates": [item["name"] for item in catalog["items"] if item["kind"] == "template"],
             "components": [item["name"] for item in catalog["items"] if item["kind"] == "component"],
             "styles": [rel_posix(ws.library_dir / "library.css", adir), "page.css"],
             "color_candidates": color_candidates,
-        }
+        })
     if sheet:
         opts["library_sheet"] = True
         opts["base_sheet"] = attempt == "r00-a"

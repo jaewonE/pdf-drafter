@@ -2,6 +2,7 @@
 
 ## 4.2.0 — 2026-12-29
 
+- Builds warn about missing or unknown page themes and list available themes, including on library sheets.
 - Browse local style packs with `pack source`, `pack list` and `pack show`. Copy a self-contained reference with `ref add --pack`.
 - Group ordered images with `ref add --group`. HTML preparation reports hidden sections.
 - Guidance to keep agent contexts small: one task per agent, an overview sheet first, ten images at most, and a fresh UI agent after a whole library was built.

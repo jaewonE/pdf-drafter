@@ -92,6 +92,11 @@ class SettingsTests(WorkspaceCase):
 class LegacyTests(WorkspaceCase):
     use_library = False
 
+    @unittest.skipUnless(can_render(), "requires a Chromium browser")
+    def test_build_without_library_skips_theme_check(self):
+        self.cli("round", "new", "s01", "--slots", "1")
+        self.assertNotIn("library", self.cli("build", "s01/r01-a")["checks"])
+
     def test_legacy_prompt_gallery_and_library_opt_in(self):
         self.cli("round", "new", "s01", "--slots", "1")
         text = self.cli("prompt", "s01", "r01-a")["prompt"]
@@ -180,6 +185,23 @@ class LibraryBuildTests(WorkspaceCase):
     def setUp(self):
         super().setUp()
         shutil.copytree(REPO / "examples/minimal/library", self.ws / "library", dirs_exist_ok=True)
+
+    def test_page_theme_warnings(self):
+        self.cli("round", "new", "s01", "--slots", "1")
+        demo = (REPO / "examples/minimal/pages/s01/attempts/r01-a/index.html").read_text(encoding="utf-8")
+        for attr, problem in [('data-theme="old"', "unknown theme: old"), ("", "missing data-theme"),
+                              ('data-theme="blue"', None)]:
+            with self.subTest(attr=attr):
+                self.write_attempt("s01", "r01-a", demo.replace('data-theme="blue"', attr), "")
+                built = self.cli("build", "s01/r01-a")
+                self.assertTrue(built["ok"])
+                check = built["checks"]["library"]
+                self.assertEqual(check["status"], "warn" if problem else "pass")
+                if problem:
+                    item, = check["items"]
+                    self.assertEqual(item["kind"], "theme")
+                    self.assertIn("page", item["selector"])
+                    self.assertEqual(item["detail"], problem + "; available themes: blue")
 
     def test_checks_requests_and_snapshot(self):
         self.cli("round", "new", "s01", "--slots", "1")

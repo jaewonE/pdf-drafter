@@ -223,6 +223,7 @@ The orchestrator then tells the user where the library can be seen (the gallery'
 
 With `checks.library` = `"warn"` (default when the library is enabled), `build` warns when a page:
 
+- names a `data-theme` on `.page` that is not in `library.json` (the page would lose all theme values), or has none;
 - has no `data-template` on `.page`, uses a `data-template` or `data-component` name not in `library.json`, or nests another `data-template` inside `.page`;
 - has content (text or element without `data-component`) inside a `[data-slot]` that is not itself marked with `data-component`;
 - writes literal colors (hex, color functions, or CSS color keywords), font families or font sizes in `page.css`, `<style>` blocks or inline `style` instead of tokens (`var(...)` / `calc(...var(...)...)`);

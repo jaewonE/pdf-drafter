@@ -397,12 +397,21 @@
     } catch (e) {}
     performance.getEntriesByType("resource").forEach(function (e) { note(e.name); });
     res.resources = Array.from(urls).slice(0, LIMIT);
+    res.counts = counts;
     if (opts.library) {
       var catalog = opts.library;
       var findings = res.library = [];
       function warn(kind, el, detail) {
         findings.push({ kind: kind, selector: path(el), detail: detail });
       }
+      document.querySelectorAll(".page").forEach(function (page) {
+        var theme = page.getAttribute("data-theme");
+        if (!catalog.themes.includes(theme)) {
+          var problem = theme ? "unknown theme: " + theme : "missing data-theme";
+          warn("theme", page, problem + "; available themes: " + (catalog.themes.join(", ") || "none"));
+        }
+      });
+      if (opts.library_sheet) return res;
       pages.forEach(function (page) {
         var template = page.getAttribute("data-template");
         if (!template || !catalog.templates.includes(template)) {
@@ -435,7 +444,6 @@
         }
       });
     }
-    res.counts = counts;
     return res;
   };
 })();
