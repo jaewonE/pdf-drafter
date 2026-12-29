@@ -113,7 +113,7 @@ Write one concrete sentence per slot, something a producer can draw:
 - Good: `one dominant figure, evidence in a thin strip below; low density`
 - Not enough: `bolder`, `more modern`, `option B`
 
-The content does not change with the direction: every draft carries the same copy and facts. If the content allows only one sensible form, vary the reading order and density instead of inventing a chart.
+The content does not change with the direction: every draft carries the same copy and facts. Whatever the brief requires, every direction keeps: if the page must compare two values, each draft shows that comparison as a readable chart or table, and only its form, size or place differs. Before starting the round, read each direction against the brief's Goal and Done when; rewrite one that would push a required item into a footnote. If the content allows only one sensible form, vary the reading order and density instead of inventing a chart.
 
 `drafter status <page>` lists slots whose direction is still empty. Sheet rounds may use `--direction` too, but do not need it.
 

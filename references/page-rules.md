@@ -49,7 +49,7 @@ Repeat until exit code 0. Do not open the rendered PNG/PDF unless the workspace 
 - Korean text: `word-break: keep-all`; break titles intentionally with `<br>`; fix lines where a single word wraps alone.
 - Keep the number of font sizes on one page small (about four, excluding labels and captions).
 - Use semantic colors consistently and never rely on color alone; label it.
-- Placeholder text in references ("TODO", "Form A") is not real content. Use the brief's copy; if missing, say so in REPORT.md instead of inventing it.
+- Placeholder text in references ("TODO", "Form A") and sample text in library components and templates (a document name in a header, example figures) are not real content: replace every sample text, or delete the part when the brief has no copy for it. Use the brief's copy; if missing, say so in REPORT.md instead of inventing it.
 
 ## Library warnings (when a library is enabled)
 
