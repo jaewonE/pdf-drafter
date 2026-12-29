@@ -115,6 +115,16 @@ class TemplateSheetTests(WorkspaceCase):
         self.assertIn('class="page sheet"', self.sheet_html("cmp01"))
         self.cli("lib", "check")
 
+    def test_sheet_page_box_warning(self):
+        layouts = self.ws / "library/layouts.css"
+        with layouts.open("a", encoding="utf-8") as css:
+            css.write("\n.layout-full { height: auto; }\n")
+        sheets = self.cli("lib", "sheet")["sheets"]
+        self.assertEqual(sheets["cmp01"]["checks"]["single_page"]["status"], "pass")
+        self.assertEqual(sheets["tpl02"]["checks"]["single_page"]["status"], "warn")
+        warnings = self.cli("lib", "check")["warnings"]
+        self.assertTrue(any("tpl02/r00-a" in w and "layouts.css" in w for w in warnings))
+
     def test_template_sheet_round(self):
         self.cli("round", "new", "tpl02", "--target", "T02", "--slots", "1", "--theme", "red", "--no-resolve")
         patch = self.sheet("tpl02", "r01-a") / "lib-patch"

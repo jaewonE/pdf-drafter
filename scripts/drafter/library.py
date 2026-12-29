@@ -491,7 +491,7 @@ def check_catalog(ws, catalog, warnings=None, info=None):
         except DrafterError as exc:
             errors.append(str(exc))
     contrast = {} if ws.checks["contrast"] != "off" and not ws.is_pinned else None
-    errors.extend(check_sheets(ws, catalog, contrast))
+    errors.extend(check_sheets(ws, catalog, contrast, warnings))
     if contrast is not None:
         _check_contrast(ws, catalog, contrast, warnings, info, not errors)
     return errors

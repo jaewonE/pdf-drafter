@@ -429,7 +429,7 @@ def parse_sheet_id(ws, sheet):
     return is_page_id(sheet) and ws.is_sheet(sheet)
 
 
-def check_sheets(ws, catalog, contrast=None):
+def check_sheets(ws, catalog, contrast=None, warnings=None):
     from .build import read_build
     errors = []
     for prefix in SHEETS:
@@ -441,6 +441,11 @@ def check_sheets(ws, catalog, contrast=None):
             ids = meta.get("sheet_items", [])
             index = ws.attempt_dir(sheet, BASE) / "index.html"
             built = read_build(ws, sheet, BASE) or {}
+            if warnings is not None and ws.checks.get("single_page", True):
+                single = built.get("checks", {}).get("single_page", {})
+                for item in single.get("items", []):
+                    if isinstance(item, dict) and item.get("kind") == "page_box":
+                        warnings.append("%s/%s: %s" % (sheet, BASE, item["detail"]))
             if contrast is not None and prefix != "thm":
                 current = (built.get("library_rev") == catalog["rev"] and
                            meta.get("theme") == catalog["default_theme"])

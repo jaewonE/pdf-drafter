@@ -248,6 +248,11 @@ def judge(checks_cfg: dict, exceptions: List[dict], render_res: Optional[dict], 
             if abs(w - expected_pt[0]) > 0.5 or abs(h - expected_pt[1]) > 0.5:
                 sp_items.append({"detail": "PDF page is %sx%s pt, expected %sx%s pt" % (w, h, expected_pt[0], expected_pt[1])})
         put("single_page", checks_cfg.get("single_page", True), sp_items)
+        single = res["single_page"]
+        if single["status"] != "off" and chk.get("page_box"):
+            single["items"].append(chk["page_box"])
+            if single["status"] == "pass":
+                single["status"] = "warn"
         mf = checks_cfg.get("min_font_px", 16)
         put("min_font_px", bool(mf), chk.get("min_font") or [], message=("below %spx" % mf) if mf else "")
         res["contrast"] = _contrast_check(checks_cfg.get("contrast", "warn"), render_res, exceptions)
@@ -357,6 +362,7 @@ def _build_attempt(ws, page, attempt, adir, check_js, catalog):
     exceptions = meta.get("exceptions")
     exceptions = [e for e in exceptions if isinstance(e, dict)] if isinstance(exceptions, list) else []
     opts["word_break"] = cfg.get("word_break", "warn") != "off"
+    opts["single_page"] = cfg.get("single_page", True)
     opts["contrast"] = cfg.get("contrast", "warn") != "off"
     if opts["contrast"]:
         opts["contrast_exceptions"] = [str(e.get("selector") or "") for e in exceptions

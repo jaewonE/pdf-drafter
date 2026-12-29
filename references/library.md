@@ -36,7 +36,7 @@ library/
 ├── fonts/                # local font files used by themes
 ├── elements.css
 ├── components.css
-├── layouts.css
+├── layouts.css           # starts with the page base rules (`@page`, `html, body`, `.page` size): keep them when rewriting the file
 ├── examples/             # one HTML fragment per item: E05-letter-badge.html, C03-objective-row.html, T02-title-4col.html
 ├── requests/<NNNN>.md    # UI requests from producers, with the answer appended
 ├── sheets/<sheet>/       # Library-space pages (BRIEF.md, attempts/), same structure as pages/<page>/
@@ -118,6 +118,8 @@ Gaps and outer padding come only from tokens, so pages differ only in proportion
 ### Example fragments
 
 Each element, component and template has one fragment in `examples/`: plain HTML using only library classes, with realistic placeholder copy. `lib sheet` assembles the sheets from these fragments, and producers copy them as a starting point. A fragment must render correctly inside any theme. A template's fragment is either a whole `<section class="page …" data-template="…">` or only its `data-template` root; on the sheet that root becomes the `.page` element, and `data-theme` is set to the draft's theme.
+
+**Do not place parts by child order alone.** A rule such as `> div:nth-child(5)` or `:last-of-type` fits only the exact child list of the example. When a page adds a heading or drops a branch, the rule hits another part: an arrow disappears, a bar lands at the wrong time. Give each part a class, and limit rules for one variant to that variant (a modifier class or `:has(> aside)`). In a time comparison, set the row and column of every bar, so none is placed automatically.
 
 ### LIBRARY.md
 

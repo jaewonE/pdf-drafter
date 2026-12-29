@@ -46,7 +46,7 @@ Checks (see config.md to tune them):
 | `meta` | `meta.json` does not match the schema |
 | `render` | The browser or check script errors, or the per-page time limit is reached (30 s; `PDF_DRAFTER_RENDER_TIMEOUT` changes it) |
 | `overflow` | An element is outside the page box, or the scroll size is larger than W×H |
-| `single_page` | The page does not have exactly one `.page`, the PDF is not one page, or the PDF size is wrong |
+| `single_page` | The page does not have exactly one `.page`, the PDF is not one page, or the PDF size is wrong. **Warning** when the `.page` box does not start at the top left corner or is not W×H: the page base rules at the top of `library/layouts.css` (or `shared/`) are missing or overridden |
 | `min_font_px` | Visible text is below the minimum (SVG scaling is taken into account) |
 | `contrast` | Text contrast is below 4.5:1, or 3:1 for large text. Base sheets and known library colors are info. |
 | `word_break` | A Korean word wraps between adjacent syllables in one text node. |

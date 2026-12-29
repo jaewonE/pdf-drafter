@@ -35,7 +35,7 @@ class TextChecks(WorkspaceCase):
 
     def draft(self, body, css=""):
         self.write_attempt("s01", "r01-a", """<!doctype html><meta charset=utf-8>
-            <style>body{margin:0;font:16px Arial}div{color:#999}""" + css +
+            <style>body{margin:0;font:16px Arial}.page{height:480px}div{color:#999}""" + css +
             '</style><section class="page">' + body + '</section>')
 
     def run_build(self, **levels):

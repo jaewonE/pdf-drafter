@@ -273,6 +273,18 @@
       return !page.parentElement.closest(".page");
     });
     res.page_count = pages.length;
+    if (opts.single_page && pages.length === 1) {
+      var box = pages[0].getBoundingClientRect();
+      if (Math.abs(box.left) > 1 || Math.abs(box.top) > 1 ||
+          Math.abs(box.width - W) > 1 || Math.abs(box.height - H) > 1) {
+        res.page_box = {
+          kind: "page_box",
+          detail: ".page (left, top, width, height) in px: (" +
+            [box.left, box.top, box.width, box.height].join(", ") +
+            "), expected (0, 0, " + W + ", " + H + "). Check the base rules in layouts.css."
+        };
+      }
+    }
     var roots = pages.length ? pages : [document.body];
 
     // overflow: elements outside the page box, clipped scroll overflow, document larger than W x H

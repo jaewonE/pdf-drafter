@@ -58,6 +58,7 @@ class BuildTest(WorkspaceCase):
     def test_good_page(self) -> None:
         self.write_attempt("s01", "r01-a", GOOD_HTML, ".page{padding:40px}")
         r = self.build("r01-a", 0)
+        self.assertEqual(r["checks"]["single_page"]["status"], "pass")
         self.assertEqual(r["pdf"]["pages"], 1)
         self.assertEqual(r["pdf"]["size_pt"], [1440, 810])
         self.assertGreater(r["pdf"]["text_chars"], 10)
@@ -69,6 +70,34 @@ class BuildTest(WorkspaceCase):
         # build by folder path, from outside the workspace
         code_data = self.cli("build", str(self.attempt("s01", "r01-a")))
         self.assertTrue(code_data["ok"])
+
+    def test_page_box(self) -> None:
+        for css, status in ((".page{width:1919px;height:1079px}", "pass"),
+                            (".page{width:1918.99px}", "warn"),
+                            (".page{height:auto}", "warn"),
+                            ("body{margin:8px;width:auto;height:auto}.page{width:auto;height:auto}", "warn")):
+            with self.subTest(css=css):
+                self.write_attempt("s01", "r01-a", GOOD_HTML, css)
+                result = self.build("r01-a", 0)
+                check = result["checks"]["single_page"]
+                self.assertEqual(check["status"], status)
+                if status == "warn":
+                    self.assertIn("single_page", result["warnings"])
+                    detail = check["items"][0]["detail"]
+                    self.assertIn("expected (0, 0, 1920, 1080)", detail)
+                    self.assertIn("layouts.css", detail)
+                    if "margin" in css:
+                        self.assertIn("(8, 8, 1904,", detail)
+        cfg = json.loads(self.read("drafter.json"))
+        cfg["checks"]["single_page"] = False
+        (self.ws / "drafter.json").write_text(json.dumps(cfg))
+        self.assertEqual(self.build("r01-a", 0)["checks"]["single_page"], {"status": "off", "items": []})
+
+    def test_page_box_preserves_failure(self) -> None:
+        self.write_attempt("s01", "r01-a", GOOD_HTML, ".page{height:auto} body{min-height:2000px}")
+        result = self.build("r01-a", 1)
+        self.assertIn("single_page", result["errors"])
+        self.assertIn("page_box", [i.get("kind") for i in result["checks"]["single_page"]["items"]])
 
     def test_failures_and_warnings(self) -> None:
         html = GOOD_HTML.replace("<h1>", '<h1 style="box-shadow:0 4px 12px rgba(0,0,0,.3)">').replace(
