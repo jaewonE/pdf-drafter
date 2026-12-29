@@ -36,6 +36,7 @@ Command prefix below: `drafter` = `python3 "<skill>/scripts/drafter.py"` (Window
    - If the host gives agents addresses, register it: `drafter roster set ui <address> --contact "<command that messages it, with {address} and {message}>"` (Herdr example: `--contact 'hc send {address} "{message}"'`). Do it before the first round, so slot prompts carry the contact.
    - Later tasks are one-line messages to the same agent: `UI request #N`, `round end`, `apply cmp01 r02-b`. The agent runs the matching `drafter lib prompt …` itself.
    - If the agent stops responding or the user asks, start a new one with the same two prompts (without `init`), register its new address, tell every producer that is still working or waiting the new contact line (`drafter prompt <page> <attempt>` prints it), send the new agent `UI request #N` for any open request (`drafter lib queue`), and continue.
+   If the UI agent reports contrast problems in a library that is already in use, ask the user whether to change those colors; name the color pairs and say that every page made from the library later will look different. Do not let the UI agent change them without that answer.
    Before `init`, run the reference analysts (`drafter ref prompt <name>`, one per reference, in parallel; skip them for one small reference: the UI agent analyzes it). When `init` finishes, tell the user the library is in the gallery's **Library** space. **Do not ask the user to approve it**; move on. Relay any "Needs from user" items and ask the user. A theme font that is not a local file in `library/fonts/` is always such an item: ask the user to provide font files, or to accept system fonts (`drafter config set checks.type3_fonts allow-outlines`; the PDF then keeps them as Type 3 outlines without a warning).
 9. Open the gallery:
    - live: start `drafter serve --open` as a background process. If a server for this workspace is already running it is reused (`serve --status` prints its URL; `serve --stop` stops it). Other workspaces may run their own servers at the same time on other ports.
@@ -61,11 +62,12 @@ Write `pages/<id>/BRIEF.md` following [brief-format.md](brief-format.md). Put co
    - If neither exists (setup question 2 was skipped; `round new` exits 2 and says so), ask it now: how many drafts per round, and which agent/model (and effort) produces each slot. State explicitly: "Unless you ask otherwise, I will apply this setup to every later round." Save the answer: `drafter defaults --slots 3 --producer a="Anthropic Claude Sonnet (claude), effort medium" --producer b="…" …`.
    - Only a one-off instruction ("this time 5 drafts", "use Codex for b just this round") stays out of the defaults: `round new --slots 5 --producer b="…"`. The same rule holds for the default theme and the gallery mode: a stated change is saved (`theme default`, `config set gallery_mode`) unless it is marked one-off.
    - Models: a label without a version means the family's latest version, effort medium. `round new` resolves each slot (`resolved` in its output, in `meta.json` and in the brief's slot table); launch each producer with that model ID and effort. To check one label by hand: `drafter agents resolve "<label>"`. If a slot cannot be resolved (CLI missing, unknown family), the output says why: ask the user, do not pick another model yourself.
-2. `drafter round new <page> --slots N [--parent <id>] [--ref <id> …]`
+2. Decide one direction per slot (§3a), then `drafter round new <page> --slots N --direction a="…" --direction b="…" [--parent <id>] [--ref <id> …]`
+   - Writes each direction into the slot table of the brief.
    - Creates `attempts/rRR-a…`, copying the parent's source into each slot when `--parent` is given.
    - Appends a `## Round N` skeleton to the brief and moves open gallery feedback into it verbatim.
    - Writes `PROMPT.md` and a pending `meta.json` per slot.
-3. Complete the round section: base and what to keep, the slot table (slot | producer | slot-specific instruction), user requests (verbatim, numbered), and anything that must not change.
+3. Complete the round section: base and what to keep, the slot table (slot | producer | slot-specific direction; every slot filled), user requests (verbatim, numbered), and anything that must not change.
 4. Hand each slot's `PROMPT.md` to its producer (`drafter prompt <page> <attempt>` prints it). Producers work in parallel; each touches only its own attempt folder. Tell each producer its own address for replies if the host has one (the prompt asks for it in `lib request --reply-to`). Do not tell producers to report UI waits to you: the prompt already says whom to tell.
 5. UI requests run between the producer and the UI agent ([library.md](library.md) §6). You are involved only when:
    - no UI agent address is registered: relay the request number as a one-line message (`UI request #N`); do not judge it and do not write prompt files;
@@ -81,9 +83,39 @@ Write `pages/<id>/BRIEF.md` following [brief-format.md](brief-format.md). Put co
 7. Close the round once, for all pages of the round: run `drafter lib prompt round-end`. If it prints "nothing to do" (no UI requests, deferred changes or new items since the last close), skip the UI agent. Otherwise send the UI agent `round end`. Then `drafter lib log --since-last` and include the library changes in your report.
 8. Report to the user (the live gallery picks up new builds on reload; run `drafter gallery` if you need to regenerate the file version):
    - the live gallery URL and the `_gallery/index.html` path,
-   - a table: attempt, producer, one-line idea, check result (warnings included),
+   - a table: attempt, producer, direction, one-line idea, check result (warnings included; contrast `info` that comes from the library is not a problem of the draft),
    - that you did not review images (unless `visual_review` is `agent`),
    - any change you made to `rules/` or `shared/` this round, and the library changes from `UI_LOG.md` (items added or changed, exceptions allowed, library warnings still open). Selected pages built with an older library are listed by `status`, `select` and `deck build`; mention them when present.
+
+## 3a. Directions: making the drafts of a round differ
+
+All slots share one library and one brief, so without a direction they tend to come out alike and the user has nothing to choose between. You set the directions from the brief; do not ask the user for them.
+
+Vary these four things:
+
+| Item | Examples |
+|---|---|
+| **Composition** | Which template; what is read first, second, third |
+| **Density** | A few large things, or everything visible at once |
+| **Emphasis** | A big number, a sentence, a picture, a table |
+| **Form of the data** | Which chart or diagram: bars, a slope, a timeline, a flow, a matrix |
+
+Colors, fonts and tokens belong to the library and are never a direction. Every direction must respect the library's `Signature` and `Avoid`.
+
+| Round | Rule |
+|---|---|
+| No parent | Any two slots differ in **at least two** of the four items |
+| With `--parent` | What the user wants to keep is fixed. Within what is open, slots differ in **at least one** item |
+| Narrow request ("only make the badge smaller") | Do not force a difference. Write `same request, compare producers` for every slot |
+| The user named the directions | Use them as said |
+
+Write one concrete sentence per slot, something a producer can draw:
+- Good: `one dominant figure, evidence in a thin strip below; low density`
+- Not enough: `bolder`, `more modern`, `option B`
+
+The content does not change with the direction: every draft carries the same copy and facts. If the content allows only one sensible form, vary the reading order and density instead of inventing a chart.
+
+`drafter status <page>` lists slots whose direction is still empty. Sheet rounds may use `--direction` too, but do not need it.
 
 ## 4. Revision rounds
 

@@ -22,7 +22,7 @@ These rules apply to every draft. The workspace's own `rules/` files add design 
 - Do not include a check script; `build` injects its own.
 - Images go in `assets/` and are referenced relatively.
 - Fill `meta.json` → `title` (short name for the draft), `summary` (one sentence on the layout idea), `producer` (`agent`, `model`, `effort` as known). Leave other fields alone.
-- Write `REPORT.md`: layout intent; where each brief request is reflected; deviations and why; build result line; reusable components worth promoting to `shared/` ("shared candidates"; with a library, use `lib request` instead). Put questions for the user first, under "Questions".
+- Write `REPORT.md`: layout intent; where each brief request is reflected; how you followed your slot's direction (one line); deviations and why; build result line; reusable components worth promoting to `shared/` ("shared candidates"; with a library, use `lib request` instead). Put questions for the user first, under "Questions".
 
 ## Build
 
@@ -44,6 +44,8 @@ Repeat until exit code 0. Do not open the rendered PNG/PDF unless the workspace 
 - No blurred `box-shadow`, `filter`, or `backdrop-filter`: they rasterize in PDF and can show as gray boxes. Use borders or unblurred shadows.
 - Shrink screenshots to about twice their displayed width (`drafter image fit <in> --width <px> --out <out>`) and crop to the part that matters; tiny downscaled screenshots become unreadable. JPEG photos are stored losslessly in the PDF and grow; keep them at display size ×2 at most.
 - Draw charts and diagrams with inline SVG or HTML/CSS, not images of charts. Arrowheads must touch node borders.
+- **Contrast (build check, warning).** Text needs 4.5:1 against what is behind it, large text (24 px, or 18.66 px bold) 3:1. The build measures the rendered pixels, so text on photos and gradients counts too. Fix warnings by moving the text, choosing another component variant or token, or calming the area behind it. Contrast shown as `info` comes from the library or could not be measured: leave it.
+- **Words split across lines (build check, warning).** A line must not break inside a Korean word.
 - Korean text: `word-break: keep-all`; break titles intentionally with `<br>`; fix lines where a single word wraps alone.
 - Keep the number of font sizes on one page small (about four, excluding labels and captions).
 - Use semantic colors consistently and never rely on color alone; label it.

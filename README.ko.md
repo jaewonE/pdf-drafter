@@ -113,6 +113,12 @@ GPL-3.0. [LICENSE](LICENSE)를 보세요.
 
 `scripts/drafter/_vendor/`에 들어 있는 외부 코드는 각자의 라이선스를 따릅니다: pypdf 6.21.4(BSD-3-Clause, `_vendor/pypdf/LICENSE`), typing_extensions 4.16.0(PSF-2.0, `_vendor/typing_extensions.LICENSE`). `_vendor/README.md`를 보세요.
 
+## 시안 검사와 슬롯별 방향 (4.1)
+
+빌드할 때 글자 대비가 부족하거나 한글 단어 중간에서 줄이 바뀌면 경고합니다. `lib sheet`와 `lib check`를 실행하면 라이브러리의 대비 문제를 `library/contrast.json`에 기록합니다. 쪽에서는 라이브러리에서 온 색 문제를 참고로 표시합니다.
+
+`round new --direction a="…"`로 슬롯별 방향을 정합니다. 여러 슬롯이 있는 진행 중인 라운드에서 방향이 비면 `status <쪽>`이 알려 줍니다. 새 라이브러리에는 `Signature`와 `Avoid` 절이 들어가며, 항목을 추가하면 `lib check`가 두 절을 검사합니다.
+
 ## 전역 라이브러리 (4.0)
 
 디자인 라이브러리를 컴퓨터에 하나만 두고(`~/.pdf-drafter/libraries/<이름>/`, 위치는 `PDF_DRAFTER_HOME`으로 변경) 여러 프로젝트가 쓸 수 있습니다. `lib create` 또는 `lib adopt`로 만들고, `lib release`로 완성본(판)을 내고, 프로젝트는 `lib use <이름>`으로 한 판의 사본을 고정합니다. 새 판은 `lib update`를 할 때만 반영되므로 다른 프로젝트의 수정이 내 쪽을 바꾸지 않습니다. 쪽을 확정하면 라이브러리에 사용 예시로 저장됩니다(끄려면 `config set library.record_usage false`). 전역 라이브러리를 쓰지 않는 프로젝트는 이전과 같습니다. `references/library.md` §11과 `references/commands.md`를 보세요.

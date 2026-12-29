@@ -185,6 +185,25 @@ def parse_producers(items: Optional[List[str]]) -> Dict[str, str]:
     return out
 
 
+def parse_directions(items: Optional[List[str]]) -> Dict[str, str]:
+    """["a=hero figure + strip", ...] -> {"a": "hero figure + strip"}."""
+    out: Dict[str, str] = {}
+    for it in items or []:
+        if "=" not in it:
+            raise DrafterError("--direction must look like a=\"direction text\" (got %r)" % it)
+        k, v = it.split("=", 1)
+        k = k.strip()
+        if not (len(k) == 1 and k in SLOTS):
+            raise DrafterError("--direction slot must be one letter a-z (got %r)" % k)
+        if k in out:
+            raise DrafterError("duplicate --direction for slot %r" % k)
+        v = v.strip()
+        if not v:
+            raise DrafterError("--direction for slot %r must not be empty" % k)
+        out[k] = v
+    return out
+
+
 def resolve_producers(assigned: Dict[str, Optional[str]]) -> Dict[str, Optional[dict]]:
     """attempt ID -> `agents resolve` result of its producer label (None without a label).
     A label that cannot be resolved comes back with ok=False; it never stops the round."""
@@ -244,7 +263,8 @@ def _round_guard(ws: Workspace, page: str) -> None:
 
 def round_new(ws: Workspace, page: str, slots: Optional[int], parent: Optional[str], refs: List[str],
               round_no: Optional[int] = None, producers: Optional[Dict[str, str]] = None,
-              theme=None, targets=None, resolve: bool = True) -> dict:
+              theme=None, targets=None, resolve: bool = True,
+              directions: Optional[Dict[str, str]] = None) -> dict:
     from .library import theme_for
     from .sheets import BASE, targets_for
     _round_guard(ws, page)
@@ -284,8 +304,14 @@ def round_new(ws: Workspace, page: str, slots: Optional[int], parent: Optional[s
         free = [s for s in SLOTS if s not in used_slots]
         if len(free) < slots:
             raise DrafterError("round %d has only %d free slots" % (round_no, len(free)))
+        planned = free[:slots]
+        if directions:
+            invalid = sorted(s for s in directions if s not in planned)
+            if invalid:
+                raise DrafterError("--direction slot(s) %s not in this round's new slots (%s)"
+                                   % (", ".join(invalid), ", ".join(planned)))
         made: List[str] = []
-        for s in free[:slots]:
+        for s in planned:
             aid = make_attempt(round_no, s)
             d = adir / aid
             os.mkdir(str(d))  # atomic: fails if another process got here first
@@ -296,6 +322,7 @@ def round_new(ws: Workspace, page: str, slots: Optional[int], parent: Optional[s
     by_slot = dict(rd.get("producers") or {})
     by_slot.update(producers or {})  # this round only; an empty value clears the default
     assigned = {aid: (by_slot.get(parse_attempt(aid).slot) or None) for aid in made}
+    assigned_dirs = {aid: ((directions or {}).get(parse_attempt(aid).slot) or None) for aid in made}
     resolved = resolve_producers(assigned) if resolve else {aid: None for aid in made}
     for aid in made:
         d = adir / aid
@@ -307,10 +334,11 @@ def round_new(ws: Workspace, page: str, slots: Optional[int], parent: Optional[s
             (d / "lib-patch").mkdir()
             meta.update(targets=targets, sheet_items=ws.read_meta(page, BASE)[0].get("sheet_items", []))
         write_json_atomic(d / "meta.json", meta)
+    direction_notes: List[str] = []
     with st_mod.edit(ws.root) as st:
         fb = [] if appending else st_mod.open_feedback(st, page)
         brief_action = add_round(ws.page_dir(page) / "BRIEF.md", round_no, made, parent, refs, fb,
-                                 _producer_cells(assigned, resolved), theme)
+                                 _producer_cells(assigned, resolved), theme, assigned_dirs, direction_notes)
         for f in fb:
             f["status"] = "applied"
             f["applied_in"] = "r%02d" % round_no
@@ -318,6 +346,7 @@ def round_new(ws: Workspace, page: str, slots: Optional[int], parent: Optional[s
         write_text_atomic(adir / aid / "PROMPT.md", build_prompt(ws, page, aid))
     return {"page": page, "round": round_no, "attempts": made, "parent": parent, "refs": refs,
             "seeded": copied, "brief": brief_action, "producers": assigned, "resolved": resolved,
+            "directions": assigned_dirs, "direction_notes": direction_notes,
             "slots_from_defaults": slots_default, "feedback_applied": [f["id"] for f in fb],
             "dirs": [str(adir / a) for a in made]}
 

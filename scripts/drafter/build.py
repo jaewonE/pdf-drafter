@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 import time
 from html.parser import HTMLParser
@@ -21,7 +22,8 @@ CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
 
 HD_PNG = "page@2x.png"  # 2x raster for the viewer, present mode and exports (DESIGN §12.5)
 
-CHECK_ORDER = ["meta", "render", "overflow", "single_page", "min_font_px", "type3_fonts", "external_requests",
+CHECK_ORDER = ["meta", "render", "overflow", "single_page", "min_font_px", "contrast", "word_break",
+               "type3_fonts", "external_requests",
                "blur_effects", "text_layer", "library", "standalone"]
 
 
@@ -146,6 +148,65 @@ def _excepted(exceptions: List[dict], check: str, items: List[dict]) -> Tuple[bo
     return False, rest
 
 
+def _text_check(name: str, level: str, findings: List[dict], exceptions: List[dict]) -> dict:
+    if level == "off":
+        return {"status": "off", "items": []}
+    items, info = [], []
+    for item in findings:
+        if _excepted(exceptions, name, [item])[1]:
+            items.append(item)
+        else:
+            info.append(dict(item, accepted=True))
+    status = "info" if info else "pass"
+    if items:
+        status = "fail" if level == "error" else "warn"
+    return {"status": status, "items": items, "info": info}
+
+
+def _contrast_check(level: str, render_res: dict, exceptions: List[dict]) -> dict:
+    data = render_res.get("contrast") or {}
+    result = _text_check("contrast", level, data.get("items", []), exceptions)
+    if level == "off":
+        return result
+    result.update(checked=data.get("checked", 0), unverified=data.get("unverified", 0))
+    if render_res.get("contrast_error"):
+        result["measurement_failed"] = True
+        result["message"] = "Contrast measurement failed: " + render_res["contrast_error"]
+    elif result["unverified"]:
+        result["message"] = "%d text(s) could not be verified" % result["unverified"]
+    if result.get("message") and not result["items"]:
+        result["status"] = "info"
+    return result
+
+
+def _classify_contrast(ws, check: dict, theme: str, base_sheet: bool) -> None:
+    from .library import read_contrast
+    known = set()
+    explain = ""
+    if not base_sheet:
+        data = read_contrast(ws)
+        if data is None:
+            explain = ("Contrast data will be included in the next shared library release." if ws.is_pinned else
+                       "No library contrast data. Run lib sheet, then lib check.")
+        elif data["theme"] != theme:
+            explain = "Library contrast has not been checked for this theme."
+        else:
+            known = {(i["component"], i["template"], i["fg"]) for i in data["items"]
+                     if i["component"] or i["template"]}
+    remaining = []
+    for item in check["items"]:
+        key = (item["component"], item["template"], item["fg"])
+        if base_sheet or explain or key in known:
+            check["info"].append(item)
+        else:
+            remaining.append(item)
+    check["items"] = remaining
+    if not remaining:
+        check["status"] = "info"
+    if explain:
+        check["message"] = " ".join(filter(None, (check.get("message"), explain)))
+
+
 def judge(checks_cfg: dict, exceptions: List[dict], render_res: Optional[dict], insp: Optional[dict],
           static_urls: List[dict], meta_problems: List[str], expected_pt: Tuple[float, float]) -> Dict[str, dict]:
     res: Dict[str, dict] = {}
@@ -189,6 +250,9 @@ def judge(checks_cfg: dict, exceptions: List[dict], render_res: Optional[dict], 
         put("single_page", checks_cfg.get("single_page", True), sp_items)
         mf = checks_cfg.get("min_font_px", 16)
         put("min_font_px", bool(mf), chk.get("min_font") or [], message=("below %spx" % mf) if mf else "")
+        res["contrast"] = _contrast_check(checks_cfg.get("contrast", "warn"), render_res, exceptions)
+        res["word_break"] = _text_check("word_break", checks_cfg.get("word_break", "warn"),
+                                        chk.get("word_break", []), exceptions)
         t3, t3_vector = [], []
         for f in (insp or {}).get("fonts", []):
             if f.get("subtype") == "Type3":
@@ -290,6 +354,13 @@ def _build_attempt(ws, page, attempt, adir, check_js, catalog):
     static_urls = static_scan(adir, ws.root)
     cfg = ws.checks
     opts = {"width": ws.width, "height": ws.height, "min_font_px": cfg.get("min_font_px") or 0}
+    exceptions = meta.get("exceptions")
+    exceptions = [e for e in exceptions if isinstance(e, dict)] if isinstance(exceptions, list) else []
+    opts["word_break"] = cfg.get("word_break", "warn") != "off"
+    opts["contrast"] = cfg.get("contrast", "warn") != "off"
+    if opts["contrast"]:
+        opts["contrast_exceptions"] = [str(e.get("selector") or "") for e in exceptions
+                                       if e.get("check") == "contrast"]
     findings = []
     library_check = catalog is not None and not sheet and cfg.get("library", "warn") != "off"
     if library_check:
@@ -302,6 +373,7 @@ def _build_attempt(ws, page, attempt, adir, check_js, catalog):
         }
     if sheet:
         opts["library_sheet"] = True
+        opts["base_sheet"] = attempt == "r00-a"
     try:
         render_res = rnd.render(adir / "index.html", pdf, png, ws.width, ws.height, ws.root, check_js, opts,
                                 out_png2x=png2x)
@@ -316,8 +388,9 @@ def _build_attempt(ws, page, attempt, adir, check_js, catalog):
             render_res = {"ok": False, "error": "inspect failed: %s" % insp.get("error")}
             insp = None
     expected_pt = (ws.width * 0.75, ws.height * 0.75)
-    exceptions = meta.get("exceptions") or [] if isinstance(meta.get("exceptions"), list) else []
     checks = judge(cfg, exceptions, render_res, insp, static_urls, meta_problems, expected_pt)
+    if catalog is not None and checks.get("contrast", {}).get("items"):
+        _classify_contrast(ws, checks["contrast"], meta.get("theme"), sheet and attempt == "r00-a")
     sheet_overflow = sheet and bool((render_res.get("check") or {}).get("overflow"))
     if sheet_overflow and not cfg.get("overflow", True):
         checks["overflow"] = {"status": "fail", "items": render_res["check"]["overflow"]}
@@ -432,6 +505,13 @@ def is_stale(ws: Workspace, page: str, attempt: str) -> bool:
     return False
 
 
+def contrast_text(item: dict) -> str:
+    parts = ["%.2f:1 (needs %g:1) %s on %s" % (item["ratio"], item["need"], item["fg"], item["bg"]),
+             item.get("component") or item.get("template"), "%d texts" % item["count"],
+             json.dumps(item["text"], ensure_ascii=False) if item.get("text") else ""]
+    return " · ".join(part for part in parts if part)
+
+
 def summary_lines(r: dict) -> List[str]:
     head = "%s/%s  %s" % (r["page"], r["attempt"], "OK" if r["ok"] else "FAILED")
     pdf = r.get("pdf")
@@ -450,8 +530,12 @@ def summary_lines(r: dict) -> List[str]:
         items = c.get("items") or c.get("info") or []
         msg = c.get("message", "")
         lines.append("  %s %s: %d item(s) %s" % (tag, name, len(items), msg))
+        if name == "contrast" and c["status"] == "info":
+            continue
         for it in items[:8]:
-            if isinstance(it, dict):
+            if name == "contrast":
+                lines.append("      - " + contrast_text(it))
+            elif isinstance(it, dict):
                 parts = [str(it.get(k)) for k in ("selector", "kind", "px", "detail", "text") if it.get(k) not in (None, "")]
                 if "px" in it:
                     parts = [str(it.get("selector")), "%spx" % it["px"], repr(it.get("text", ""))]

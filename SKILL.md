@@ -51,7 +51,7 @@ Always call through the Python launcher (`python3`, or `py -3` on Windows; never
 | Available agents (CLI, model families, login) | `agents` |
 | Round setup (count, producers) | `defaults` · `defaults --slots 3 --producer a="…" --producer b="…"` |
 | Model to launch for a label | `agents resolve "Anthropic Claude Sonnet (claude)"` |
-| Start a round | `round new s02 [--slots 3] [--producer b="…"] [--parent r01-b] [--ref r01-c]` |
+| Start a round | `round new s02 [--slots 3] [--direction a="…" --direction b="…"] [--producer b="…"] [--parent r01-b] [--ref r01-c]` |
 | Variant of one draft | `round new s02 --variant full --from r02-a` |
 | Slot instructions | `prompt s02 r02-b` |
 | Build and check | `build pages/s02/attempts/r02-b` · `build --page s02` · `build --selected` |
@@ -79,8 +79,8 @@ Full options: [references/commands.md](references/commands.md). File formats: [r
 ## Workflow
 
 1. **Start:** `doctor` → `init` → format rules in `rules/` → `page add` for each page → the four setup questions (gallery mode, round setup, style references, UI agent) → write each `BRIEF.md` → start the UI agent (kept for the session) and register it with `roster set ui …` → it builds the library (from the references, or from the briefs) → relay its "Needs from user" (for example fonts) → tell the user where the library is (no approval) → open the gallery according to `gallery_mode`.
-2. **Round:** `round new` creates slot folders, `meta.json`, a self-contained `PROMPT.md` per slot, and a `## Round N` section in the brief (open gallery feedback is inserted verbatim). Fill in the round section, then hand each `PROMPT.md` to a producer. UI requests go between producers and the UI agent; producers report to you when done. When all slots are done, ask the UI agent to close the round once (`lib prompt round-end` says when there is nothing to close).
-3. **Verify:** `status <page>`; every attempt must have `build` exit 0, `REPORT.md`, and meta `title`/`summary`. The gallery shows new builds on reload; report: gallery URL and file path, a table of attempts (ID, producer, one-line idea, check result), and that visual review is the user's.
+2. **Round:** give every slot its own direction, so that the drafts are real alternatives (`round new --direction a="…"`; rules in [references/workflow.md](references/workflow.md) §3a). Decide the directions yourself from the brief. `round new` creates slot folders, `meta.json`, a self-contained `PROMPT.md` per slot, and a `## Round N` section in the brief (open gallery feedback is inserted verbatim). Fill in the round section, then hand each `PROMPT.md` to a producer. UI requests go between producers and the UI agent; producers report to you when done. When all slots are done, ask the UI agent to close the round once (`lib prompt round-end` says when there is nothing to close).
+3. **Verify:** `status <page>`; every attempt must have `build` exit 0, `REPORT.md`, and meta `title`/`summary`. The gallery shows new builds on reload; report: gallery URL and file path, a table of attempts (ID, producer, direction, one-line idea, check result), and that visual review is the user's.
 4. **Iterate:** the user picks a parent, leaves feedback in the gallery or in chat → next `round new --parent …`.
 5. **Select:** `select` (or the user clicks *Select* in `serve` mode).
 6. **Deliver:** `deck build` (optionally `--compress`, `--copy-to`) or `export pdf --out FILE`; the user can also use the gallery's Export button in live mode (it asks where to save).

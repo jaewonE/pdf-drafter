@@ -290,6 +290,23 @@ def render(html: Path, out_pdf: Path, out_png: Optional[Path], width: int, heigh
         return out
 
 
+def _measure_contrast(page: Page, clip: dict, exceptions: list, deadline: float, base_sheet: bool) -> dict:
+    """Capture a background-only screenshot after all output files have been saved."""
+    page.call("Emulation.setDeviceMetricsOverride", {"width": clip["width"], "height": clip["height"],
+                                                     "deviceScaleFactor": 1, "mobile": False}, deadline)
+    result = page.evaluate("window.__drafterHideText(%s, %s)" % (json.dumps(exceptions), json.dumps(base_sheet)),
+                           deadline)
+    if "exception" in result:
+        raise ValueError(result["exception"])
+    shot = page.call("Page.captureScreenshot", {"format": "png", "clip": clip, "fromSurface": True,
+                                                "optimizeForSpeed": True}, deadline)
+    result = page.evaluate("(async()=>JSON.stringify(await window.__drafterContrast(%s)))()" % json.dumps(shot["data"]),
+                           deadline, await_promise=True)
+    if "exception" in result:
+        raise ValueError(result["exception"])
+    return json.loads(result["value"])
+
+
 def _render(s: Session, html: Path, out_pdf: Path, out_png: Optional[Path], out_png2x: Optional[Path],
             width: int, height: int, root: Path, check_src: Optional[str], opts: dict, timeout: float) -> dict:
     deadline = time.monotonic() + timeout
@@ -336,6 +353,14 @@ def _render(s: Session, html: Path, out_pdf: Path, out_png: Optional[Path], out_
             page.call("Emulation.setDeviceMetricsOverride", {"width": int(width), "height": int(height),
                                                              "deviceScaleFactor": 2, "mobile": False}, deadline)
             out["png2x"] = _screenshot(page, out_png2x, deadline, clip)
+        if check_src is not None and opts.get("contrast"):
+            try:
+                out["contrast"] = _measure_contrast(page, clip, opts.get("contrast_exceptions", []), deadline,
+                                                    opts.get("base_sheet", False))
+            except Exception as exc:
+                if isinstance(exc, CDPError) and not exc.timeout:
+                    s.close()
+                out["contrast_error"] = str(exc) or type(exc).__name__
     out["source_pdf_pages"] = (_pdf.inspect(out_pdf, text=False) or {}).get("pages")
     out["ok"] = True
     return out

@@ -429,7 +429,7 @@ def parse_sheet_id(ws, sheet):
     return is_page_id(sheet) and ws.is_sheet(sheet)
 
 
-def check_sheets(ws, catalog):
+def check_sheets(ws, catalog, contrast=None):
     from .build import read_build
     errors = []
     for prefix in SHEETS:
@@ -441,6 +441,10 @@ def check_sheets(ws, catalog):
             ids = meta.get("sheet_items", [])
             index = ws.attempt_dir(sheet, BASE) / "index.html"
             built = read_build(ws, sheet, BASE) or {}
+            if contrast is not None and prefix != "thm":
+                current = (built.get("library_rev") == catalog["rev"] and
+                           meta.get("theme") == catalog["default_theme"])
+                contrast[sheet] = built.get("checks", {}).get("contrast") if current else None
             if not built.get("ok") or built.get("sheet_overflow"):
                 errors.append("%s/%s: sheet has no passing build" % (sheet, BASE))
             if meta.get("library_rev") != catalog["rev"]:

@@ -143,14 +143,14 @@ def _resolved_lines(resolved: dict, assigned: dict) -> List[str]:
 
 
 def cmd_round(args) -> Result:
-    from .rounds import parse_producers, round_new, round_variant
+    from .rounds import parse_directions, parse_producers, round_new, round_variant
     ws = _ws(args)
     producers = parse_producers(args.producer)
     if args.variant or args.source:
         if not (args.variant and args.source):
             raise DrafterError("--variant and --from go together")
-        if args.parent or args.ref or args.round is not None or args.slots is not None:
-            raise DrafterError("--variant cannot be combined with --parent, --ref, --round or --slots")
+        if args.parent or args.ref or args.round is not None or args.slots is not None or args.direction:
+            raise DrafterError("--variant cannot be combined with --parent, --ref, --round, --slots or --direction")
         r = round_variant(ws, args.page, args.variant, args.source, producers, args.theme, args.target,
                           not args.no_resolve)
         lines = ["created variant %s/%s from %s" % (r["page"], r["attempt"], r["from"]),
@@ -159,14 +159,21 @@ def cmd_round(args) -> Result:
             lines.append("  producer: %s" % r["assigned_producer"])
             lines += _resolved_lines({r["attempt"]: r["resolved"]}, {r["attempt"]: r["assigned_producer"]})
         return r, lines, EXIT_OK
+    directions = parse_directions(args.direction)
     r = round_new(ws, args.page, args.slots, args.parent, args.ref or [], args.round, producers, args.theme,
-                  args.target, not args.no_resolve)
+                  args.target, not args.no_resolve, directions)
     lines = ["round %d for %s: %s%s" % (r["round"], r["page"], ", ".join(r["attempts"]),
                                         "  (slot count from defaults)" if r["slots_from_defaults"] else "")]
     if any(r["producers"].values()):
         lines.append("  producers: " + "; ".join("%s = %s" % (a, p or "(unassigned)")
                                                  for a, p in r["producers"].items()))
         lines += _resolved_lines(r["resolved"], r["producers"])
+    if any(r["directions"].values()):
+        lines.append("  directions:")
+        for a, d in r["directions"].items():
+            lines.append("    %s: %s" % (a, d or "(none)"))
+    for note in r.get("direction_notes") or []:
+        lines.append("  note: %s" % note)
     lines.append("  base: %s%s" % (r["parent"] or "none (blank skeleton)",
                                     ("; refs: " + ", ".join(r["refs"])) if r["refs"] else ""))
     lines.append("  BRIEF.md: Round %d section %s" % (r["round"], r["brief"]))
@@ -384,10 +391,27 @@ def cmd_status(args) -> Result:
         lines.append("  ● %s on %s: %s" % (f["id"], f["attempt"], f["text"]))
     outdated = library_outdated(ws, st, [page]) if not ws.is_sheet(page) else []
     lines.extend(outdated_lines(outdated))
+    missing_directions: List[str] = []
+    if not ws.is_sheet(page):
+        from .brief import missing_slot_directions
+        from .ids import parse_attempt
+        parsed = [(it, parse_attempt(it["id"])) for it in attempts]
+        rounds_ge1 = [pa.round for _, pa in parsed if pa and pa.round >= 1]
+        if rounds_ge1:
+            latest_round = max(rounds_ge1)
+            round_items = [(it, pa) for it, pa in parsed if pa and pa.round == latest_round]
+            base_slots = [it["id"] for it, pa in round_items if not pa.variant]
+            has_open = any(it["status"] in ("pending", "needs-ui") for it, _ in round_items)
+            if len(base_slots) >= 2 and has_open:
+                missing_directions = missing_slot_directions(ws.page_dir(page) / "BRIEF.md", latest_round, base_slots)
+    if missing_directions:
+        lines.append("  note: missing slot directions for %s (fill the Slots table in BRIEF.md, or pass --direction to `round new`)"
+                     % ", ".join(missing_directions))
     if ws.library_enabled:
         lines.append("open UI requests: %d" % open_requests)
     return {"page": page, "selected": sel, "attempts": attempts, "open_feedback": fb,
             "open_ui_requests": open_requests, "library_outdated": outdated,
+            "missing_directions": missing_directions,
             "superseded": st["superseded"].get(page, [])}, lines, EXIT_OK
 
 
@@ -635,6 +659,8 @@ def make_parser() -> argparse.ArgumentParser:
     a.add_argument("--slots", type=int, help="number of slots (default: round_defaults.slots, see `defaults`)")
     a.add_argument("--producer", action="append", metavar="SLOT=TEXT",
                    help="assigned producer for this round only, e.g. a=\"Claude Sonnet medium\" (repeatable)")
+    a.add_argument("--direction", action="append", metavar="SLOT=TEXT",
+                   help="slot-specific direction for BRIEF.md, e.g. a=\"one dominant figure\" (repeatable)")
     a.add_argument("--no-resolve", action="store_true",
                    help="do not look up the model ID behind each producer label")
     a.add_argument("--parent")

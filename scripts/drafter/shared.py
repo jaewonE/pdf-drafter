@@ -764,7 +764,7 @@ def additions_only(old_dir: Path, old_manifest: dict, new_dir: Path, new_manifes
             if why:
                 reasons.append("new file %s: %s" % (rel, why))
     for rel, digest in of.items():
-        if rel.startswith("previews/"):
+        if rel.startswith("previews/") or rel in ("LIBRARY.md", "contrast.json"):
             continue
         if rel not in nf:
             reasons.append("file removed: %s" % rel)
@@ -778,8 +778,6 @@ def additions_only(old_dir: Path, old_manifest: dict, new_dir: Path, new_manifes
                 why = "unreadable"
             if why:
                 reasons.append("library.json: %s" % why)
-        elif rel == "LIBRARY.md":
-            continue
         elif rel.endswith(".css"):
             why = _css_additions_only((old_dir / rel).read_text(encoding="utf-8"),
                                       (new_dir / rel).read_text(encoding="utf-8"), tuple(vocab),

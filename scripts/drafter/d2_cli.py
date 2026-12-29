@@ -5,7 +5,7 @@ from pathlib import Path
 
 from . import library, ref_inputs, roster, settings, shared, sheets, ui_requests
 from .gallery import refresh_quiet
-from .util import DrafterError, dumps
+from .util import DrafterError, dumps, file_lock
 from .workspace import Workspace
 
 
@@ -253,15 +253,16 @@ def library_command(args):
         lines.extend("skipped: " + why for why in data["skipped"])
         lines.extend("error: " + error for error in data["errors"])
         return data, lines, 0 if data["ok"] else 1
-    catalog = library.load_catalog(ws)
     warnings = []
     info = []
     if ws.is_pinned:
         errors, warnings, info = shared.check_pinned(ws)
     else:
-        errors = library.check_catalog(ws, catalog, warnings, info)
-        if not errors:
-            library.generate(ws, catalog)
+        with file_lock(ws.runtime_dir / "config.lock", timeout=120):
+            catalog = library.load_catalog(ws)
+            errors = library.check_catalog(ws, catalog, warnings, info)
+            if not errors:
+                library.generate(ws, catalog)
     lines = errors or ["library check passed"]
     return ({"errors": errors, "warnings": warnings, "info": info},
             lines + ["warning: " + w for w in warnings] + ["info: " + i for i in info],

@@ -51,10 +51,10 @@ Usable area, hierarchy (what is read first, second, third), recommended arrangem
 - References: r01-c — take its table layout.
 
 ### Slots
-| Slot | Producer | Slot-specific instruction |
+| Slot | Producer | Slot-specific direction |
 |---|---|---|
-| a | (as decided) | horizontal flow |
-| b | (as decided) | vertical flow |
+| r02-a | (as decided) | one dominant figure, evidence in a thin strip below; low density |
+| r02-b | (as decided) | comparison table first, the figure as its last row; high density |
 
 ### User requests (verbatim)
 1. "…"
@@ -69,5 +69,6 @@ Usable area, hierarchy (what is read first, second, third), recommended arrangem
 
 Guidelines:
 - Facts and copy go in the brief, not in the prompt.
+- **Slot-specific direction:** one sentence per slot saying what this draft looks like, so that the drafts of a round are real alternatives ([workflow.md](workflow.md) §3a). `round new --direction a="…"` fills the column; `status <page>` names slots that are still empty. Never colors, fonts or tokens: those come from the library.
 - Quote the user; mark anything you inferred as *inferred* and confirm it.
 - Keep the round section short enough that a producer reads all of it.

@@ -1,8 +1,8 @@
 // pdf-drafter DOM check. Injected by the renderer (render.py, CDP) after fonts and images are ready.
 // Do not link this file from a page; the build injects it.
 // Defines window.__drafterCheck(opts) -> Promise<result>
-//   opts:   {width, height, min_font_px}
-//   result: {overflow: [], min_font: [], blur: [], scroll: {w, h}, text_chars, resources: [],
+//   opts:   {width, height, min_font_px, word_break}
+//   result: {overflow: [], min_font: [], word_break: [], blur: [], scroll: {w, h}, text_chars, resources: [],
 //            page_count, counts}
 (function () {
   var LIMIT = 50;
@@ -58,13 +58,215 @@
     return max;
   }
 
+  function checkWordBreak(node, el, res, counts) {
+    var raw = node.nodeValue;
+    if (!/[가-힣]{2}/.test(raw) || el.closest("svg text")) return;
+    var range = document.createRange();
+    range.selectNodeContents(node);
+    if (range.getClientRects().length < 2) return;
+    var style = getComputedStyle(el);
+    if (style.writingMode !== "horizontal-tb" || !parseFloat(style.fontSize)) return;
+    var fill = readColor(style.webkitTextFillColor);
+    if (fill && !fill[3] && !style.backgroundClip.includes("text")) return;
+    for (var cur = el; cur; cur = cur.parentElement) {
+      var cs = getComputedStyle(cur);
+      if (cs.rotate !== "none" && cs.rotate !== "0deg") return;
+      if (cs.transform !== "none") {
+        var matrix = new DOMMatrixReadOnly(cs.transform);
+        if (matrix.b || matrix.c || matrix.m13 || matrix.m23 || matrix.a < 0 || matrix.d < 0) return;
+      }
+    }
+    var previous = null;
+    for (var i = 0; i < raw.length; i++) {
+      if (!/[가-힣]/.test(raw[i])) {
+        previous = null;
+        continue;
+      }
+      range.setStart(node, i);
+      range.setEnd(node, i + 1);
+      var rect = range.getBoundingClientRect();
+      if (!rect.width || !rect.height) {
+        previous = null;
+        continue;
+      }
+      if (previous && Math.abs(rect.top - previous.top) > 0.5) {
+        var detail = raw.slice(Math.max(0, i - 8), i) + "/" + raw.slice(i, i + 8);
+        res.word_break.push({ selector: path(el), detail: detail.trim(), text: raw.trim().slice(0, 40) });
+        counts.word_break++;
+      }
+      previous = rect;
+    }
+  }
+
+  // Let Chromium convert computed CSS colors to sRGB, including wide-gamut colors.
+  var colorContext;
+  var colors = new Map();
+  function readColor(value) {
+    if (colors.has(value)) return colors.get(value);
+    if (!CSS.supports("color", value)) return null;
+    if (!colorContext) {
+      var canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      colorContext = canvas.getContext("2d", { willReadFrequently: true });
+    }
+    colorContext.clearRect(0, 0, 1, 1);
+    colorContext.fillStyle = value;
+    colorContext.fillRect(0, 0, 1, 1);
+    var rgba = Array.from(colorContext.getImageData(0, 0, 1, 1).data);
+    colors.set(value, rgba);
+    return rgba;
+  }
+
+  function opacity(el) {
+    var alpha = 1;
+    for (var cur = el; cur; cur = cur.parentElement) alpha *= Number(getComputedStyle(cur).opacity);
+    return alpha;
+  }
+
+  function closestName(el, attr) {
+    var owner = el.closest("[" + attr + "]");
+    return owner ? owner.getAttribute(attr) : "";
+  }
+
+  function collectText(exceptions, baseSheet) {
+    var texts = new Map();
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    var range = document.createRange();
+    for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+      var el = node.parentElement;
+      var text = node.nodeValue.trim();
+      if (!text || !el || !visible(el) || el.closest("script,style,title,noscript")) continue;
+      if (baseSheet && el.closest(".sheet > h1, .sheet-id")) continue;
+      range.selectNodeContents(node);
+      var rects = Array.from(range.getClientRects()).filter(function (r) { return r.width && r.height; });
+      if (!rects.length) continue;
+      if (texts.has(el)) {
+        texts.get(el).rects.push(...rects);
+        continue;
+      }
+      var cs = getComputedStyle(el);
+      var svg = !!el.closest("svg text");
+      var color = readColor(svg ? cs.fill : cs.webkitTextFillColor);
+      var alpha = opacity(el) * (svg ? Number(cs.fillOpacity) : 1);
+      if (!alpha || !parseFloat(cs.fontSize)) continue;
+      if (color && !color[3]) {
+        if (!cs.backgroundClip.includes("text")) continue;
+        color = null;
+      }
+      if (color) alpha *= color[3] / 255;
+      var px = parseFloat(cs.fontSize) * (svg ? svgScale(el) : 1);
+      var component = closestName(el, "data-component");
+      var selector = path(el);
+      texts.set(el, {
+        selector: selector, text: text.slice(0, 40), rects: rects, color: color, alpha: alpha,
+        component: component, template: component ? "" : closestName(el, "data-template"),
+        large: px >= 24 || (px >= 18.66 && Number(cs.fontWeight) >= 700),
+        accepted: exceptions.some(function (part) { return selector.includes(part); })
+      });
+    }
+    return texts;
+  }
+
+  var contrastTexts;
+  window.__drafterHideText = function (exceptions, baseSheet) {
+    contrastTexts = collectText(exceptions, baseSheet);
+    var style = document.createElement("style");
+    var hide = "transition:none!important;-webkit-text-fill-color:transparent!important;" +
+               "-webkit-text-stroke-color:transparent!important;text-shadow:none!important";
+    style.textContent = "*,*::before,*::after,*::marker{" + hide + "}" +
+                        "svg text,svg tspan,svg textPath{fill:none!important;stroke:none!important}";
+    document.head.appendChild(style);
+    // Inline important declarations outrank the stylesheet.
+    contrastTexts.forEach(function (_, el) {
+      el.style.setProperty("transition", "none", "important");
+      ["-webkit-text-fill-color", "-webkit-text-stroke-color", "text-shadow"].forEach(function (key) {
+        el.style.setProperty(key, key === "text-shadow" ? "none" : "transparent", "important");
+      });
+      if (el.closest("svg text")) {
+        el.style.setProperty("fill", "none", "important");
+        el.style.setProperty("stroke", "none", "important");
+      }
+    });
+  };
+
+  function hex(rgb) {
+    return "#" + rgb.map(function (v) { return Math.round(v).toString(16).padStart(2, "0"); }).join("");
+  }
+
+  function luminance(rgb) {
+    var linear = rgb.map(function (v) {
+      v /= 255;
+      return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+  }
+
+  function sample(text, pixels, width, height) {
+    var samples = [];
+    text.rects.forEach(function (rect) {
+      for (var row = 0; row < 3; row++) {
+        var y = Math.floor(rect.top + rect.height * (row + 0.5) / 3);
+        if (y < 0 || y >= height) continue;
+        for (var col = 0; col < 9; col++) {
+          var x = Math.floor(rect.left + rect.width * (col + 0.5) / 9);
+          if (x < 0 || x >= width) continue;
+          var pos = (y * width + x) * 4;
+          var bg = [pixels[pos], pixels[pos + 1], pixels[pos + 2]];
+          var blended = bg.map(function (v, i) { return v + (text.color[i] - v) * text.alpha; });
+          var a = luminance(bg) + 0.05, b = luminance(blended) + 0.05;
+          samples.push({ bg: hex(bg), ratio: Math.max(a, b) / Math.min(a, b) });
+        }
+      }
+    });
+    samples.sort(function (a, b) { return a.ratio - b.ratio; });
+    return samples[Math.floor(samples.length * 0.1)];
+  }
+
+  window.__drafterContrast = async function (png) {
+    var img = new Image();
+    img.src = "data:image/png;base64," + png;
+    await img.decode();
+    var canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    var ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    var pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    var groups = new Map(), unverified = 0;
+    contrastTexts.forEach(function (text) {
+      var point = text.color && sample(text, pixels, canvas.width, canvas.height);
+      if (!point) {
+        unverified++;
+        return;
+      }
+      var need = text.large ? 3 : 4.5;
+      if (point.ratio >= need) return;
+      var rgb = text.color.slice(0, 3);
+      if (text.alpha < 1) rgb.push(text.alpha * 255);
+      var fg = hex(rgb);
+      var key = JSON.stringify([text.component, text.template, fg, point.bg, text.large, text.accepted]);
+      var group = groups.get(key);
+      if (group) {
+        group.count++;
+        group.ratio = Math.min(group.ratio, point.ratio);
+      } else {
+        groups.set(key, { selector: text.selector, component: text.component, template: text.template,
+                          fg: fg, bg: point.bg, ratio: point.ratio, need: need, large: text.large,
+                          count: 1, text: text.text });
+      }
+    });
+    var items = Array.from(groups.values()).sort(function (a, b) { return a.ratio - b.ratio; }).slice(0, 200);
+    items.forEach(function (item) { item.ratio = Math.round(item.ratio * 100) / 100; });
+    return { items: items, checked: contrastTexts.size, unverified: unverified };
+  };
+
   window.__drafterCheck = async function (opts) {
     opts = opts || {};
     var W = opts.width || window.innerWidth;
     var H = opts.height || window.innerHeight;
     var minFont = opts.min_font_px || 0;
-    var res = { overflow: [], min_font: [], blur: [], resources: [] };
-    var counts = { overflow: 0, min_font: 0, blur: 0 };
+    var res = { overflow: [], min_font: [], word_break: [], blur: [], resources: [] };
+    var counts = { overflow: 0, min_font: 0, word_break: 0, blur: 0 };
 
     var pages = Array.prototype.slice.call(document.querySelectorAll(".page"));
     if (opts.library_sheet) pages = pages.filter(function (page) {
@@ -121,6 +323,7 @@
       if (tag === "script" || tag === "style" || tag === "title" || tag === "noscript") continue;
       if (!visible(el)) continue;
       textChars += text.length;
+      if (opts.word_break) checkWordBreak(node, el, res, counts);
       if (!minFont || seen.has(el)) continue;
       seen.add(el);
       var px = parseFloat(getComputedStyle(el).fontSize);

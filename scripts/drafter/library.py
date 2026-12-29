@@ -6,7 +6,7 @@ import shutil
 from . import css, render
 from .brief import render_template
 from .util import ASSETS, DrafterError, file_lock, now_iso, read_json, rel_posix, unique_stamp
-from .util import write_json_atomic, write_text_atomic
+from .util import dumps, write_json_atomic, write_text_atomic
 
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 KINDS = {"element": "E", "component": "C", "layout": "L", "template": "T"}
@@ -112,7 +112,8 @@ def scaffold(ws, theme="blue"):
              "layouts.css": render_template(ASSETS / "init/library/layouts.css",
                                             {"width": ws.width, "height": ws.height}),
              file: _theme_css(theme, catalog["tokens"]),
-             "LIBRARY.md": "# Library\n\n" + START + " -->\n" + END + "\n\n## Principles\n\n## Precedents\n",
+             "LIBRARY.md": ("# Library\n\n" + START + " -->\n" + END
+                            + "\n\n## Signature\n\n## Avoid\n\n## Principles\n\n## Precedents\n"),
              "UI_LOG.md": "# UI log\n"}
     for name, content in files.items():
         if not (path / name).exists():
@@ -269,6 +270,152 @@ def check_theme_files(ws, catalog, errors, warnings=None, info=None):
                                 "config set checks.type3_fonts allow-outlines" % f)
 
 
+_STYLE_HEADING_RE = re.compile(r"^##\s+(signature|avoid)\s*$", re.IGNORECASE)
+_H2_RE = re.compile(r"^##(?!#)\s+")
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+
+
+def _md_table_sep(line):
+    s = line.strip()
+    if not s.startswith("|"):
+        return False
+    parts = re.split(r"(?<!\\)\|", s)[1:]
+    if parts and parts[-1].strip() == "":
+        parts = parts[:-1]
+    cells = [p.strip() for p in parts]
+    return bool(cells) and all(re.fullmatch(r":?-{1,}:?", c) for c in cells)
+
+
+def _style_section_empty(lines):
+    text = re.sub(r"<!--.*?-->", "", "\n".join(lines), flags=re.DOTALL)
+    non_empty = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    i = 0
+    while i < len(non_empty):
+        if non_empty[i].startswith("|") and i + 1 < len(non_empty) and _md_table_sep(non_empty[i + 1]):
+            i += 2
+            continue
+        return False
+    return True
+
+
+def check_library_md_sections(ws, catalog, warnings=None, info=None):
+    """Check ## Signature and ## Avoid in LIBRARY.md (d4.1 §3.3)."""
+    if not catalog.get("items"):
+        return
+    path = ws.library_dir / "LIBRARY.md"
+    if not path.is_file():
+        return
+    text = path.read_text(encoding="utf-8", errors="replace")
+    s_idx = text.find(START)
+    e_idx = text.find(END, s_idx) if s_idx >= 0 else -1
+    if s_idx >= 0 and e_idx >= s_idx:
+        text = text[:s_idx] + text[e_idx + len(END):]
+    found = {"signature": False, "avoid": False}
+    bodies = {"signature": [], "avoid": []}
+    current = None
+    fence_char = None
+    fence_len = 0
+    for line in text.splitlines():
+        m_fence = _FENCE_RE.match(line)
+        if m_fence:
+            marker = m_fence.group(1)
+            if fence_char is None:
+                fence_char, fence_len = marker[0], len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_len and not line.strip()[len(marker):].strip():
+                fence_char, fence_len = None, 0
+            if current is not None:
+                bodies[current].append(line)
+            continue
+        if fence_char is None:
+            m_head = _STYLE_HEADING_RE.match(line)
+            if m_head:
+                current = m_head.group(1).lower()
+                found[current] = True
+                continue
+            if _H2_RE.match(line):
+                current = None
+                continue
+        if current is not None:
+            bodies[current].append(line)
+    missing = [title for key, title in (("signature", "Signature"), ("avoid", "Avoid")) if not found[key]]
+    if missing and info is not None:
+        if len(missing) == 2:
+            info.append("LIBRARY.md has no ## Signature or ## Avoid sections")
+        else:
+            info.append("LIBRARY.md has no ## %s section" % missing[0])
+    if warnings is not None:
+        for key, title in (("signature", "Signature"), ("avoid", "Avoid")):
+            if found[key] and _style_section_empty(bodies[key]):
+                warnings.append("LIBRARY.md: ## %s section is empty" % title)
+
+
+def read_contrast(ws):
+    """A missing or malformed optional file leaves the page contrast unverified."""
+    try:
+        data = read_json(ws.library_dir / "contrast.json")
+        if (not isinstance(data, dict) or data.get("format_version") != 1
+                or not isinstance(data.get("theme"), str) or not data["theme"]
+                or not isinstance(data.get("items"), list)):
+            return None
+        for item in data["items"]:
+            if (not isinstance(item, dict) or not isinstance(item.get("component"), str)
+                    or not isinstance(item.get("template"), str)
+                    or not re.fullmatch(r"#[0-9a-f]{6}([0-9a-f]{2})?", item.get("fg", ""))
+                    or not re.fullmatch(r"#[0-9a-f]{6}", item.get("bg", ""))
+                    or not isinstance(item.get("large"), bool)
+                    or type(item.get("count")) is not int or item["count"] < 1
+                    or type(item.get("ratio")) not in (int, float) or not 1 <= item["ratio"] <= 4.5):
+                return None
+        return data
+    except (OSError, ValueError, TypeError, RecursionError):
+        return None
+
+
+def _check_contrast(ws, catalog, sheets, warnings, info, can_write):
+    from .build import contrast_text
+    groups = {}
+    sources = {}
+    unverified = 0
+    missing = []
+    for sheet, check in sorted(sheets.items()):
+        if not check or "checked" not in check or "unverified" not in check or check.get("measurement_failed"):
+            missing.append(sheet)
+            continue
+        unverified += check["unverified"]
+        for item in check.get("info", []) + check.get("items", []):
+            if item.get("accepted"):
+                continue
+            key = tuple(item[k] for k in ("component", "template", "fg", "bg", "large"))
+            if key not in groups:
+                groups[key] = {k: item[k] for k in ("component", "template", "fg", "bg", "ratio", "large", "count")}
+                sources[key] = set()
+            else:
+                groups[key]["count"] += item["count"]
+                groups[key]["ratio"] = min(groups[key]["ratio"], item["ratio"])
+            sources[key].add(sheet)
+    for key in sorted(groups):
+        item = groups[key]
+        if warnings is not None:
+            label = contrast_text(dict(item, need=3 if item["large"] else 4.5, text=""))
+            warnings.append("contrast: %s · %s" % (label, ", ".join(sorted(sources[key]))))
+    if unverified and info is not None:
+        info.append("contrast: %d text(s) could not be verified" % unverified)
+    if missing:
+        if info is not None:
+            info.append("Missing contrast results for %s. Run lib sheet, then lib check." % ", ".join(missing))
+        return
+    if not can_write:
+        return
+    if ws.is_library and (ws.root / "releases" / catalog["rev"]).is_dir():
+        if info is not None:
+            info.append("This revision is released. contrast.json will be written after the next lib snapshot.")
+        return
+    path = ws.library_dir / "contrast.json"
+    data = {"format_version": 1, "theme": catalog["default_theme"], "items": [groups[k] for k in sorted(groups)]}
+    if not path.is_file() or path.read_bytes() != dumps(data).encode("utf-8"):
+        write_json_atomic(path, data)
+
+
 def check_catalog(ws, catalog, warnings=None, info=None):
     from .sheets import fragment_facts, check_sheets
     root = ws.library_dir
@@ -334,6 +481,7 @@ def check_catalog(ws, catalog, warnings=None, info=None):
         except (DrafterError, OSError) as exc:
             errors.append("%s: %s" % (ident, exc))
     check_theme_files(ws, catalog, errors, warnings, info)
+    check_library_md_sections(ws, catalog, warnings, info)
     if catalog.get("default_theme") not in catalog["themes"]:
         errors.append("default theme is not registered")
     for rel in catalog.get("required_files", []):
@@ -342,7 +490,10 @@ def check_catalog(ws, catalog, warnings=None, info=None):
                 errors.append("missing required file: %s" % rel)
         except DrafterError as exc:
             errors.append(str(exc))
-    errors.extend(check_sheets(ws, catalog))
+    contrast = {} if ws.checks["contrast"] != "off" and not ws.is_pinned else None
+    errors.extend(check_sheets(ws, catalog, contrast))
+    if contrast is not None:
+        _check_contrast(ws, catalog, contrast, warnings, info, not errors)
     return errors
 
 

@@ -25,12 +25,14 @@ DEFAULT_CHECKS = {
     "overflow": True,
     "single_page": True,
     "min_font_px": 16,
+    "contrast": "warn",
+    "word_break": "warn",
     "type3_fonts": True,
     "external_requests": True,
     "blur_effects": "warn",
 }
 
-LEVEL_CHECKS = ("blur_effects",)  # "error" | "warn" | "off"
+LEVEL_CHECKS = ("blur_effects", "contrast", "word_break")  # "error" | "warn" | "off"
 # Checks that older tools had. Their settings are ignored (and removed by `migrate`).
 RETIRED_CHECKS = ("gradient_alpha",)  # WebKit PDF defect; Chrome keeps gradient alpha (d3.0)
 

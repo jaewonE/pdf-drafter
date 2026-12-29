@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.1.0 — 2026-12-29
+
+- Builds warn about low text contrast and Korean words split across lines. Set `checks.contrast` and `checks.word_break` in `drafter.json`.
+- `lib check` groups low contrast on base sheets and writes `library/contrast.json` for page builds and releases. Known library colors are info on pages.
+- `round new --direction` sets individual slot directions. `status <page>` reports empty directions in an open multi-slot round.
+- Skill documents tell the orchestrator how to make the drafts of a round differ (composition, density, emphasis, form of the data) and tell the UI agent and producers to follow the library's `Signature` and `Avoid`. `assets/avoid-defaults.md` holds starting points for libraries built without references.
+- New libraries include `Signature` and `Avoid` sections. `lib check` reports empty or missing sections in non-empty libraries.
+
 ## 4.0.0 — 2026-12-20
 
 - **Shared libraries.** One original per library under `~/.pdf-drafter/libraries/<name>/` (`PDF_DRAFTER_HOME` changes the place). New `lib list`, `lib create`, `lib adopt`, `lib release`, `lib use`, `lib update`, `lib usage`. A release is an unchangeable copy with file hashes and previews; a project pins one release as a read-only `library/` copy and moves on only with `lib update` (refused while a round is running if existing items change, unless `--allow-changes`).

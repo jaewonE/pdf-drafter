@@ -23,6 +23,8 @@ Commands below: `drafter` = `python3 "<skill>/scripts/drafter.py"` (Windows: `py
 | `lib check` warns a font "may look different on another OS" | A theme font is installed on this computer but not a file in `library/fonts/` | Add the font file to `library/fonts/` so macOS and Windows render the same, or run `drafter config set checks.type3_fonts allow-outlines` to downgrade the warning to info |
 | `lib wait` exits 3 (`UI request #… unanswered after …s`) | The UI agent has not answered within the timeout, or is not running | Check the UI agent (or restart it and register its new address with `roster set ui …`), then send `UI request #N` and wait again |
 | `min_font_px` error | Text below the minimum | Enlarge, or ask the user to approve an exception |
+| Low text contrast from a library | A known component or template and text color match the library report | The page shows info. Ask the UI agent to report the color pair for user review. For a page warning, check the local background and text color. |
+| Korean word splits across lines | A line wraps between adjacent syllables | Use `word-break: keep-all` and check the available width. |
 | Gray box around a shadow in the PDF | Blurred shadow or filter | Remove blur (warning `blur_effects`) |
 | Text missing in the PDF | Font not loaded before capture | Use local fonts; avoid `font-display: swap` with remote fonts (remote fonts are blocked anyway) |
 | Deck PDF is large | Large photos or screenshots in the drafts (`--compress` is lossless only) | Shrink images with `drafter image fit <in> --width <px> --out <out>` and rebuild |

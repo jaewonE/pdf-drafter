@@ -10,7 +10,7 @@ from typing import Dict, List, Optional
 from . import TOOL_VERSION
 from . import state as st_mod
 from .brief import round_first_request
-from .build import CHECK_ORDER, HD_PNG, read_build
+from .build import CHECK_ORDER, HD_PNG, contrast_text, read_build
 from .ids import page_group, parse_attempt
 from .util import ASSETS, DRAFTER_PY, now_iso, rel_posix, write_text_atomic
 from .workspace import META_STATUSES, Workspace
@@ -33,6 +33,8 @@ def _item_text(item) -> str:
     """One finding of a check as a line, in the same field order as the build report."""
     if not isinstance(item, dict):
         return str(item)
+    if "ratio" in item:
+        return contrast_text(item)
     if "px" in item:
         parts = [item.get("selector"), "%spx" % item["px"], repr(item.get("text", ""))]
     else:
@@ -51,7 +53,10 @@ def failed_checks(build: dict) -> List[dict]:
         if not isinstance(c, dict) or c.get("status") in (None, "pass", "off"):
             continue
         items = c.get("items") or c.get("info") or []
-        out.append({"name": name, "status": c["status"], "message": c.get("message") or "",
+        reference = (name == "contrast" and c["status"] == "info" and
+                     (not items or c.get("message") or any(not i.get("accepted") for i in items)))
+        out.append({"name": name, "status": c["status"], "reference": bool(reference),
+                    "message": c.get("message") or "",
                     "items": [_item_text(i) for i in items[:CHECK_ITEMS_MAX]],
                     "more": max(0, len(items) - CHECK_ITEMS_MAX)})
     # a build.json that only lists names still gets one row per problem

@@ -1488,8 +1488,10 @@
     var order = { fail: 0, warn: 1, info: 2 };
     list = list.slice().sort(function (x, y) { return order[x.status] - order[y.status]; });
     var out = [];
-    if (!list.some(function (c) { return c.status !== "info"; }))
-      out.push(h("div", { class: "check-ok", text: "✓ " + t("about.allPassed") }));
+    if (!list.some(function (c) { return c.status !== "info"; })) {
+      var summary = list.length ? "about.noWarningsOrErrors" : "about.allPassed";
+      out.push(h("div", { class: "check-ok", text: "✓ " + t(summary) }));
+    }
     if (list.length) out.push(h("ul", { class: "check-list" }, list.map(checkRow)));
     return out;
   }
@@ -1501,7 +1503,7 @@
       h("div", { class: "check-head" }, [
         h("span", { class: "check-icon", "aria-hidden": "true", text: CHECK_ICON[c.status] || "⚠" }),
         h("span", { class: "check-name", text: checkName(c.name) }),
-        h("span", { class: "check-status", text: tVal("check.status.", c.status, "") })
+        h("span", { class: "check-status", text: tVal("check.status.", c.reference ? "reference" : c.status, "") })
       ]),
       desc === key ? null : h("div", { class: "check-desc", text: desc }),
       c.message ? h("div", { class: "check-msg", text: c.message }) : null,
